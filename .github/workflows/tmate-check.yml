@@ -1,0 +1,32 @@
+name: Cek tmate
+
+# Diagnostik kecil: kenapa action-tmate macet di run 46302886582.
+# Langkah tmate di run itu diam 28 menit sesudah apt selesai, tanpa
+# satu baris log pun — entah unduhan tmate yang macet, entah tmate
+# tidak bisa handshake ke server tmate.io. Workflow ini mengetes
+# kedua jalur itu langsung dari runner yang sama.
+on:
+  workflow_dispatch:
+
+jobs:
+  cek:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - name: Unduh release tmate bisa?
+        run: |
+          echo "--- api.github.com releases/latest ---"
+          curl -s --max-time 20 https://api.github.com/repos/tmate-io/tmate/releases/latest | head -c 300; echo
+          echo "--- HEAD tarball statik arm64 ---"
+          curl -sI --max-time 20 https://github.com/tmate-io/tmate/releases/download/2.4.0/tmate-2.4.0-static-linux-arm64v8.tar.xz | head -5
+          echo "--- unduh 1 MB pertama tarball ---"
+          curl -s --max-time 25 -o /tmp/tmate-test.xz https://github.com/tmate-io/tmate/releases/download/2.4.0/tmate-2.4.0-static-linux-arm64v8.tar.xz || echo "CURL-DOWNLOAD-GAGAL"
+          ls -l /tmp/tmate-test.xz || true
+      - name: Server tmate.io bisa dijangkau?
+        run: |
+          echo "--- DNS ssh.tmate.io ---"
+          getent hosts ssh.tmate.io || echo "DNS-GAGAL"
+          echo "--- TCP ssh.tmate.io:22 (15 detik) ---"
+          timeout 15 bash -c 'cat < /dev/null > /dev/tcp/ssh.tmate.io/22 && echo TMATE-TCP-OK || echo TMATE-TCP-GAGAL'
+          echo "--- TCP tmate.io:443 (15 detik) ---"
+          timeout 15 bash -c 'cat < /dev/null > /dev/tcp/tmate.io/443 && echo TMATE443-OK || echo TMATE443-GAGAL'
