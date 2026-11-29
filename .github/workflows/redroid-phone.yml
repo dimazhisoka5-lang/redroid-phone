@@ -38,11 +38,52 @@ jobs:
         run: |
           set -x
           uname -a
-          sudo modprobe binder_linux num_binders=3 || sudo modprobe binder num_binders=3 || true
-          lsmod | grep -E '^binder' || { echo "::error::binder module tidak ketemu" >&2; exit 1; }
+          # Kernel 7.0 di runner ini tidak lagi membuat node binder otomatis.
+          # `modprobe binder_linux num_binders=3` (cara lama, dari kirikiroid2-web)
+          # cuma memuat modul, tapi /dev/binderfs tetap kosong (cuma binder-control
+          # + features) dan Redroid mati seketika tanpa node binder.
+          # Perbaiki: muat ulang modul dengan devices=, lalu verifikasi node-nya ada.
+          sudo modprobe -r binder_linux 2>/dev/null || true
+          sudo modprobe binder_linux devices="binder,hwbinder,vndbinder" || sudo modprobe binder_linux || true
+          sudo modprobe ashmem_linux || true
           sudo mkdir -p /dev/binderfs
           mountpoint -q /dev/binderfs || sudo mount -t binder binder /dev/binderfs
-          ls /dev/binderfs
+          ls -la /dev/binderfs
+          if [ ! -e /dev/binderfs/binder ] || [ ! -e /dev/binderfs/hwbinder ] || [ ! -e /dev/binderfs/vndbinder ]; then
+            echo "node binder belum ada, buat lewat binder-control (BINDER_CTL_ADD)"
+            cat > /tmp/mkbinder.c <<'EOF'
+          #define _GNU_SOURCE
+          #include <stdio.h>
+          #include <string.h>
+          #include <fcntl.h>
+          #include <unistd.h>
+          #include <sys/ioctl.h>
+          struct binderfs_device {
+            char name[256];
+            unsigned int major;
+            unsigned int minor;
+          };
+          #define BINDER_CTL_ADD _IOWR('b', 1, struct binderfs_device)
+          int main(int argc, char **argv) {
+            int fd = open("/dev/binderfs/binder-control", O_RDWR);
+            if (fd < 0) { perror("open binder-control"); return 1; }
+            for (int i = 1; i < argc; i++) {
+              struct binderfs_device dev;
+              memset(&dev, 0, sizeof(dev));
+              strncpy(dev.name, argv[i], 255);
+              if (ioctl(fd, BINDER_CTL_ADD, &dev) < 0) { perror(argv[i]); return 1; }
+              printf("created %s (%u:%u)\n", dev.name, dev.major, dev.minor);
+            }
+            return 0;
+          }
+          EOF
+            gcc -O2 -o /tmp/mkbinder /tmp/mkbinder.c
+            sudo /tmp/mkbinder binder hwbinder vndbinder
+            ls -la /dev/binderfs
+          fi
+          test -e /dev/binderfs/binder || { echo "::error::node /dev/binderfs/binder tidak ada" >&2; exit 1; }
+          test -e /dev/binderfs/hwbinder || { echo "::error::node /dev/binderfs/hwbinder tidak ada" >&2; exit 1; }
+          test -e /dev/binderfs/vndbinder || { echo "::error::node /dev/binderfs/vndbinder tidak ada" >&2; exit 1; }
 
       - name: Install adb + tools
         run: |
@@ -59,15 +100,17 @@ jobs:
           # Tunggu boot: adb connect + sys.boot_completed=1.
           for i in $(seq 1 60); do
             sleep 5
-            adb connect localhost:5555 2>&1 | grep -qE 'connected|already' || continue
-            bc=$(adb -s localhost:5555 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n')
-            echo "boot_completed=${bc} (attempt ${i}/60)"
-            if [ "${bc}" = "1" ]; then
-              echo "Redroid ready"
-              break
+            if adb connect localhost:5555 2>&1 | grep -qE 'connected|already'; then
+              bc=$(adb -s localhost:5555 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n')
+              echo "boot_completed=${bc} (attempt ${i}/60)"
+              if [ "${bc}" = "1" ]; then
+                echo "Redroid ready"
+                break
+              fi
             fi
             if [ "${i}" = "60" ]; then
               echo "::error::Redroid tidak boot dalam 5 menit" >&2
+              docker ps -a >&2 || true
               docker logs redroid >&2 || true
               exit 1
             fi
