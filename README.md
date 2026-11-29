@@ -1,8 +1,8 @@
 # HP Ketiga — GitHub Actions ARM64 + Redroid (buat tes mod game)
 
-HP ketiga di armada tes: **runner `ubuntu-24.04-arm` (ARM64 beneran, 4 vCPU/16 GB) + Redroid 11
-(Android-in-Docker)**. Pola ini terbukti di proyek game-engine nyata (kirikiroid2-web:
-adb + Frida jalan di atas Redroid `11.0.0_64only-arm64` di runner yang sama).
+HP ketiga di armada tes: **runner `ubuntu-24.04-arm` (ARM64 beneran, 4 vCPU/16 GB) + Redroid 13
+64-bit-only (Android-in-Docker)**. Pola ini terbukti di proyek game-engine nyata (kirikiroid2-web:
+adb + Frida jalan di atas Redroid di runner yang sama).
 
 Kenapa ini yang dipilih:
 - **Gratis ongoing, tanpa kartu.** Repo PUBLIK = Actions gratis tanpa cap menit/bulan.
@@ -16,11 +16,17 @@ Kenapa ini yang dipilih:
 ## Cara kerja
 
 Tiap run = HP baru (ephemeral):
-1. Runner nyalain Redroid 11 ARM64 (binder + Docker, ±1–3 menit).
+1. Runner nyalain Redroid 13 ARM64 (binder + Docker, ±1–3 menit).
 2. APK diunduh dari URL yang dikasih pas trigger (bukan dari repo — repo publik,
    jadi APK jangan disimpan di repo; dan artifact cuma 500 MB).
+   **Link Google Drive mentah juga bisa** (`drive.google.com/file/d/<ID>/view`,
+   file harus di-share "Anyone with the link") — workflow mengubah otomatis ke
+   direct download + lewati warning virus-scan, dan gagal keras kalau yang
+   keunduh ternyata halaman HTML.
 3. APK diinstal, dibuka, ditunggu, lalu diambil screenshot + logcat + status
-   proses (RUNNING / CRASHED) sebagai artifact `hasil-tes`.
+   proses (RUNNING / CRASHED) sebagai artifact `hasil-tes`. Izin overlay
+   dikasih dulu sebelum launch (biar menu mod melayang tidak menendang game
+   ke Settings); verdict dilengkapi hitung `FATAL EXCEPTION` di logcat.
 4. Kalau `live: true`, sesudah tes ada sesi tmate (SSH, maks 6 jam) buat kendali
    manual lewat adb dari laptop/VM.
 
@@ -33,10 +39,12 @@ Tiap run = HP baru (ephemeral):
 ## Cara pakai
 
 **Lewat web GitHub:** buka repo → tab Actions → workflow "Redroid Phone" →
-Run workflow → isi `apk_url` (URL unduhan langsung APK-nya), `wait_seconds`
-(default 45), centang `live` kalau mau sesi SSH → Run. Hasilnya di bagian
-Artifacts run itu (`hasil-tes`: `shot1.png`, `logcat.txt`, `dumpsys.txt`,
-`verdict.txt`).
+Run workflow → isi `apk_url` (URL unduhan langsung APK-nya, atau link Drive
+mentah), `wait_seconds` (default 45), `taps` (opsional, format
+`x,y,tunggu; x,y,tunggu` buat tap otomatis sesudah tunggu), centang `live`
+kalau mau sesi SSH → Run. Hasilnya di bagian Artifacts run itu (`hasil-tes`:
+`shot0.png` sebelum tap, `shot1.png` sesudah tap, `logcat.txt`, `dumpsys.txt`,
+`verdict.txt`, `fatal.txt`).
 
 **Lewat terminal (butuh token):** `./trigger.sh <owner/repo> <apk_url> [wait_seconds] [live]`
 dengan `GH_TOKEN` = Personal Access Token (scope `repo` + `workflow`) di environment.
@@ -51,7 +59,7 @@ GitHub (batas 500 MB) — selalu unduh pas runtime dari URL.
 - **GPU software** (SwiftShader) — game 3D berat bakal lemot; yang dites di sini
   terutama: instal, launch, crash/tidak, menu muncul, hook jalan (via logcat).
 - **Tanpa Play Store** — game yang wajib login Play Services bisa gagal login.
-- **Android 11** (Redroid 11) — bukan Android 14/15/16.
+- **Android 13** (Redroid 13 64-bit-only) — bukan Android 14/15/16.
 - **Tiap run maks 6 jam**, HP-nya hilang sesudah run selesai — data tes cuma yang
   ada di artifact.
 - **Sesi live (tmate)** cuma bisa diakses pemicu run-nya (SSH key dia).
@@ -61,4 +69,4 @@ GitHub (batas 500 MB) — selalu unduh pas runtime dari URL.
 - Tambah Frida: pola dari kirikiroid2-web — push `frida-server` arm64 ke
   `/data/local/tmp`, jalankan, lalu `frida -U` dari runner buat hook/inspeksi
   runtime (cocok buat cek hook ATK+DEF ke-fire atau tidak).
-- Tambah mode "main sebentar": tap/ketik otomatis sesudah launch buat masuk battle.
+- Tap otomatis sudah ada (input `taps`); tinggal tambah skenario tap per game.
