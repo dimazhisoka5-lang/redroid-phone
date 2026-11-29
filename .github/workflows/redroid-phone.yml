@@ -147,6 +147,10 @@ jobs:
           echo "package=${PKG}"
           echo "package=${PKG}" >> "$GITHUB_OUTPUT"
           mkdir -p out
+          # Izin overlay dikasih dulu SEBELUM launch (pelajaran dari Musel):
+          # menu mod melayang butuh SYSTEM_ALERT_WINDOW; kalau belum dikasih,
+          # game bisa kelempar ke halaman Settings di tengah init lalu crash.
+          adb -s "${ANDROID_SERIAL}" shell appops set --uid "${PKG}" SYSTEM_ALERT_WINDOW allow || true
           # Luncurkan: monkey dulu (cara standar per paket). Monkey pernah exit 251
           # tanpa pesan di Redroid ini, jadi jangan biarkan exit code-nya mematikan step.
           # Fallback: cari launcher activity lalu am start.
@@ -178,6 +182,10 @@ jobs:
           adb -s "${ANDROID_SERIAL}" pull /sdcard/shot1.png out/shot1.png
           adb -s "${ANDROID_SERIAL}" shell dumpsys activity activities > out/dumpsys.txt || true
           adb -s "${ANDROID_SERIAL}" logcat -d > out/logcat.txt || true
+          # Hitung fatal exception di logcat (pelajaran dari Musel): proses masih
+          # hidup belum tentu sehat — 0 fatal = bersih.
+          grep -c "FATAL EXCEPTION" out/logcat.txt > out/fatal.txt || echo "0" > out/fatal.txt
+          echo "fatal exceptions: $(cat out/fatal.txt)"
           if adb -s "${ANDROID_SERIAL}" shell pidof "${PKG}" | grep -q '[0-9]'; then
             echo "RUNNING" > out/verdict.txt
             echo "verdict=RUNNING" >> "$GITHUB_OUTPUT"
