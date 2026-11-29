@@ -24,7 +24,7 @@ on:
         type: boolean
 
 env:
-  REDROID_IMAGE: redroid/redroid:11.0.0_64only-arm64
+  REDROID_IMAGE: redroid/redroid:11.0.0-latest
   SERIAL: localhost:5555
 
 jobs:
