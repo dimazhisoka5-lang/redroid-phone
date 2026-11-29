@@ -19,4 +19,6 @@ di VM Muse (`~/.ssh/redroid-tmate` dan `~/.gnupg`), JANGAN pernah dibagikan.
 - UID: `Muse tmate-redroid <dimaz.hisoka5@gmail.com>`
 - Jenis: ed25519, tanpa kedaluwarsa, tanpa passphrase
 - Guna: menandatangani commit ke repo ini (badge Verified).
-  Commit pertama yang memakai key ini: file ini sendiri.
+  Commit yang memakai key ini: file ini sendiri (commit pertama gagal
+  verifikasi karena signature dihitung dengan trailing newline —
+  payload GitHub ternyata tanpa newline; diperbaiki di commit ini).
