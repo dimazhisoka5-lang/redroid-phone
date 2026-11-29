@@ -19,6 +19,11 @@ on:
         required: false
         default: "45"
         type: string
+      taps:
+        description: "Tap otomatis sesudah tunggu, format 'x,y,tunggu; x,y,tunggu' (koordinat layar logis)"
+        required: false
+        default: ""
+        type: string
       live:
         description: "Sesi live via tmate (SSH) sesudah tes — buat kendali manual"
         required: false
@@ -152,6 +157,23 @@ jobs:
             adb -s "${ANDROID_SERIAL}" shell am start -n "${ACT}" || true
           fi
           sleep "${{ inputs.wait_seconds }}"
+          # Screenshot keadaan awal, lalu tap otomatis kalau input taps diisi.
+          # Format taps: "x,y,tunggu; x,y,tunggu" — koordinat layar logis
+          # (landscape 1280x720 kalau game-nya landscape).
+          adb -s "${ANDROID_SERIAL}" shell screencap -p /sdcard/shot0.png
+          adb -s "${ANDROID_SERIAL}" pull /sdcard/shot0.png out/shot0.png || true
+          TAPS="${{ inputs.taps }}"
+          if [ -n "$TAPS" ]; then
+            OLDIFS="$IFS"; IFS=';'
+            for spec in $TAPS; do
+              IFS=',' read -r tx ty tw <<< "$spec" || true
+              [ -z "${tx:-}" ] && continue
+              echo "tap ${tx},${ty} lalu tunggu ${tw:-2} detik"
+              adb -s "${ANDROID_SERIAL}" shell input tap "$tx" "$ty" || true
+              sleep "${tw:-2}" || true
+            done
+            IFS="$OLDIFS"
+          fi
           adb -s "${ANDROID_SERIAL}" shell screencap -p /sdcard/shot1.png
           adb -s "${ANDROID_SERIAL}" pull /sdcard/shot1.png out/shot1.png
           adb -s "${ANDROID_SERIAL}" shell dumpsys activity activities > out/dumpsys.txt || true
