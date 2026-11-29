@@ -1,7 +1,9 @@
 name: Redroid Phone — HP ketiga (game)
 
-# HP ketiga buat tes mod game: runner ARM64 GitHub Actions + Redroid 11 (Android-in-Docker).
+# HP ketiga buat tes mod game: runner ARM64 GitHub Actions + Redroid 13 64-bit-only (Android-in-Docker).
 # Pola yang terbukti: kirikiroid2-web (adb+Frida di ubuntu-24.04-arm).
+# Redroid 11 tidak bisa boot di kernel 7.0 runner (tanpa node binder + tanpa modul ashmem),
+# jadi pakai Redroid 13 64only yang tidak butuh ashmem.
 # Gratis ongoing di repo PUBLIK (tanpa cap menit), tanpa kartu, daftar cuma akun GitHub.
 # Tiap run itu HP baru (ephemeral); hasil tes diunduh sebagai artifact.
 
@@ -24,7 +26,7 @@ on:
         type: boolean
 
 env:
-  REDROID_IMAGE: redroid/redroid:11.0.0-latest
+  REDROID_IMAGE: redroid/redroid:13.0.0_64only-latest
   SERIAL: localhost:5555
 
 jobs:
@@ -96,7 +98,9 @@ jobs:
           set -x
           docker pull "${REDROID_IMAGE}"
           # --network=host supaya `adb connect localhost:5555` nyambung ke adbd Redroid.
-          docker run -d --rm --name redroid --privileged --network=host "${REDROID_IMAGE}"
+          # Tanpa --rm: kalau container mati, jenazahnya tinggal buat diperiksa
+          # (docker inspect + docker logs + dmesg) sebelum dibersihkan di step Stop.
+          docker run -d --name redroid --privileged --network=host "${REDROID_IMAGE}"
           # Tunggu boot: adb connect + sys.boot_completed=1.
           for i in $(seq 1 60); do
             sleep 5
@@ -111,7 +115,9 @@ jobs:
             if [ "${i}" = "60" ]; then
               echo "::error::Redroid tidak boot dalam 5 menit" >&2
               docker ps -a >&2 || true
+              docker inspect redroid >&2 || true
               docker logs redroid >&2 || true
+              sudo dmesg 2>/dev/null | tail -60 >&2 || true
               exit 1
             fi
           done
@@ -167,4 +173,4 @@ jobs:
 
       - name: Stop Redroid
         if: always()
-        run: docker stop redroid || true
+        run: docker rm -f redroid || true
