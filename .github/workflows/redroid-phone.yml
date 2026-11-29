@@ -141,9 +141,17 @@ jobs:
           PKG=$(comm -13 /tmp/before.txt /tmp/after.txt | head -1 | cut -d: -f2 | tr -d '\r')
           echo "package=${PKG}"
           echo "package=${PKG}" >> "$GITHUB_OUTPUT"
-          adb -s "${ANDROID_SERIAL}" shell monkey -p "${PKG}" -c android.intent.category.LAUNCHER 1
-          sleep "${{ inputs.wait_seconds }}"
           mkdir -p out
+          # Luncurkan: monkey dulu (cara standar per paket). Monkey pernah exit 251
+          # tanpa pesan di Redroid ini, jadi jangan biarkan exit code-nya mematikan step.
+          # Fallback: cari launcher activity lalu am start.
+          adb -s "${ANDROID_SERIAL}" shell monkey -p "${PKG}" -c android.intent.category.LAUNCHER 1 || echo "monkey gagal, lanjut fallback"
+          ACT=$(adb -s "${ANDROID_SERIAL}" shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "${PKG}" 2>/dev/null | tail -1 | tr -d '\r')
+          echo "launcher activity: ${ACT}"
+          if [ -n "${ACT}" ] && [ "${ACT}" != "No activity found" ]; then
+            adb -s "${ANDROID_SERIAL}" shell am start -n "${ACT}" || true
+          fi
+          sleep "${{ inputs.wait_seconds }}"
           adb -s "${ANDROID_SERIAL}" shell screencap -p /sdcard/shot1.png
           adb -s "${ANDROID_SERIAL}" pull /sdcard/shot1.png out/shot1.png
           adb -s "${ANDROID_SERIAL}" shell dumpsys activity activities > out/dumpsys.txt || true
