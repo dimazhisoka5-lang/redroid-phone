@@ -232,8 +232,13 @@ jobs:
           set -euo pipefail
           export ANDROID_SERIAL=localhost:5555
           # frida-tools 14.13.2 = pasangan frida core 17.27.4 (gadget di APK).
-          python3 -m pip install --user --break-system-externally-managed "frida-tools==14.13.2" 2>&1 | tail -2
-          export PATH="$HOME/.local/bin:$PATH"
+          # Pakai venv (pip runner terlalu tua buat --break-system-externally-managed).
+          if ! python3 -m venv /tmp/frida-venv 2>/dev/null; then
+            sudo apt-get install -y --no-install-recommends python3-venv
+            python3 -m venv /tmp/frida-venv
+          fi
+          /tmp/frida-venv/bin/pip install -q "frida-tools==14.13.2" 2>&1 | tail -2
+          export PATH="/tmp/frida-venv/bin:$PATH"
           frida --version
           # Gadget mendengarkan di 127.0.0.1:27042 di dalam HP; forward ke runner.
           adb -s "${ANDROID_SERIAL}" forward tcp:27042 tcp:27042
