@@ -237,14 +237,17 @@ jobs:
             sudo apt-get install -y --no-install-recommends python3-venv
             python3 -m venv /tmp/frida-venv
           fi
-          /tmp/frida-venv/bin/pip install -q "frida-tools==14.13.2" 2>&1 | tail -2
+          /tmp/frida-venv/bin/pip install -q "frida-tools==14.13.2" "frida==17.27.4" 2>&1 | tail -2
+          # frida core HARUS sama persis dengan gadget di APK (17.27.4):
+          # frida-tools saja tidak mengunci core-nya, pip bisa ambil yang lebih baru.
           export PATH="/tmp/frida-venv/bin:$PATH"
           frida --version
           # Gadget mendengarkan di 127.0.0.1:27042 di dalam HP; forward ke runner.
-          adb -s "${ANDROID_SERIAL}" forward tcp:27042 tcp:27042
+          # Host pakai 27043: 27042 di runner kadang sudah terpakai (bind gagal).
+          adb -s "${ANDROID_SERIAL}" forward tcp:27043 tcp:27042
           # Attach + jalankan hook (frida-test/hook.js dari repo), log ke out/frida.log.
           # Gadget menerima SATU client per start proses — jangan attach dua kali.
-          frida -H 127.0.0.1:27042 Gadget -l frida-test/hook.js > out/frida.log 2>&1 &
+          frida -H 127.0.0.1:27043 Gadget -l frida-test/hook.js > out/frida.log 2>&1 &
           FRIDA_PID=$!
           sleep 12
           # Cari tombol CHECK PREMIUM dari dump UI, tap tengahnya (koordinat
