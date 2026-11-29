@@ -288,8 +288,24 @@ jobs:
           } | tee out/frida-verdict.txt
           grep -q "FRIDA_HOOK_OK" out/frida-verdict.txt
 
-      - name: Live session (tmate)
+      - name: Cek tmate bisa dipakai?
+        id: cek-tmate
         if: ${{ inputs.live }}
+        run: |
+          # Runner GitHub TIDAK BISA resolve tmate.io (DNS-GAGAL, terbukti
+          # run 46306052694) — action-tmate akan diam selamanya sesudah apt
+          # karena sesinya tidak pernah terbentuk. Cek dulu 10 detik;
+          # kalau DNS mati, lewati tmate supaya run tidak gantung 6 jam.
+          if getent hosts ssh.tmate.io > /dev/null 2>&1; then
+            echo "bisa=true" >> "$GITHUB_OUTPUT"
+            echo "TMATE-OK: ssh.tmate.io bisa di-resolve, lanjut ke tmate."
+          else
+            echo "bisa=false" >> "$GITHUB_OUTPUT"
+            echo "TMATE-SKIP: ssh.tmate.io tidak bisa di-resolve dari runner ini — lewati sesi live (key SSH tetap terdaftar, yang rusak jalurnya bukan key-nya)."
+          fi
+
+      - name: Live session (tmate)
+        if: ${{ inputs.live && steps.cek-tmate.outputs.bisa == 'true' }}
         uses: mxschmitt/action-tmate@v3
         with:
           limit-access-to-actor: true
