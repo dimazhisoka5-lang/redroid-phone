@@ -1,0 +1,127 @@
+name: Redroid Phone — HP ketiga (game)
+
+# HP ketiga buat tes mod game: runner ARM64 GitHub Actions + Redroid 11 (Android-in-Docker).
+# Pola yang terbukti: kirikiroid2-web (adb+Frida di ubuntu-24.04-arm).
+# Gratis ongoing di repo PUBLIK (tanpa cap menit), tanpa kartu, daftar cuma akun GitHub.
+# Tiap run itu HP baru (ephemeral); hasil tes diunduh sebagai artifact.
+
+on:
+  workflow_dispatch:
+    inputs:
+      apk_url:
+        description: "URL unduhan langsung APK yang mau dites"
+        required: true
+        type: string
+      wait_seconds:
+        description: "Tunggu berapa detik sesudah game dibuka sebelum screenshot"
+        required: false
+        default: "45"
+        type: string
+      live:
+        description: "Sesi live via tmate (SSH) sesudah tes — buat kendali manual"
+        required: false
+        default: false
+        type: boolean
+
+env:
+  REDROID_IMAGE: redroid/redroid:11.0.0_64only-arm64
+  SERIAL: localhost:5555
+
+jobs:
+  test-apk:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Android binder
+        run: |
+          set -x
+          uname -a
+          sudo modprobe binder_linux num_binders=3 || sudo modprobe binder num_binders=3 || true
+          lsmod | grep -E '^binder' || { echo "::error::binder module tidak ketemu" >&2; exit 1; }
+          sudo mkdir -p /dev/binderfs
+          mountpoint -q /dev/binderfs || sudo mount -t binder binder /dev/binderfs
+          ls /dev/binderfs
+
+      - name: Install adb + tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends adb xz-utils curl
+          adb version
+
+      - name: Start Redroid container
+        run: |
+          set -x
+          docker pull "${REDROID_IMAGE}"
+          # --network=host supaya `adb connect localhost:5555` nyambung ke adbd Redroid.
+          docker run -d --rm --name redroid --privileged --network=host "${REDROID_IMAGE}"
+          # Tunggu boot: adb connect + sys.boot_completed=1.
+          for i in $(seq 1 60); do
+            sleep 5
+            adb connect localhost:5555 2>&1 | grep -qE 'connected|already' || continue
+            bc=$(adb -s localhost:5555 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n')
+            echo "boot_completed=${bc} (attempt ${i}/60)"
+            if [ "${bc}" = "1" ]; then
+              echo "Redroid ready"
+              break
+            fi
+            if [ "${i}" = "60" ]; then
+              echo "::error::Redroid tidak boot dalam 5 menit" >&2
+              docker logs redroid >&2 || true
+              exit 1
+            fi
+          done
+          adb devices -l
+          adb -s localhost:5555 shell getprop ro.product.cpu.abi
+
+      - name: Download APK
+        run: |
+          set -euo pipefail
+          curl -L --fail -o /tmp/app.apk "${{ inputs.apk_url }}"
+          ls -lh /tmp/app.apk
+
+      - name: Install + launch + screenshot
+        id: test
+        run: |
+          set -euo pipefail
+          export ANDROID_SERIAL=localhost:5555
+          adb -s "${ANDROID_SERIAL}" shell pm list packages -3 | sort > /tmp/before.txt
+          adb -s "${ANDROID_SERIAL}" install -r -g /tmp/app.apk
+          adb -s "${ANDROID_SERIAL}" shell pm list packages -3 | sort > /tmp/after.txt
+          PKG=$(comm -13 /tmp/before.txt /tmp/after.txt | head -1 | cut -d: -f2 | tr -d '\r')
+          echo "package=${PKG}"
+          echo "package=${PKG}" >> "$GITHUB_OUTPUT"
+          adb -s "${ANDROID_SERIAL}" shell monkey -p "${PKG}" -c android.intent.category.LAUNCHER 1
+          sleep "${{ inputs.wait_seconds }}"
+          mkdir -p out
+          adb -s "${ANDROID_SERIAL}" shell screencap -p /sdcard/shot1.png
+          adb -s "${ANDROID_SERIAL}" pull /sdcard/shot1.png out/shot1.png
+          adb -s "${ANDROID_SERIAL}" shell dumpsys activity activities > out/dumpsys.txt || true
+          adb -s "${ANDROID_SERIAL}" logcat -d > out/logcat.txt || true
+          if adb -s "${ANDROID_SERIAL}" shell pidof "${PKG}" | grep -q '[0-9]'; then
+            echo "RUNNING" > out/verdict.txt
+            echo "verdict=RUNNING" >> "$GITHUB_OUTPUT"
+          else
+            echo "CRASHED" > out/verdict.txt
+            echo "verdict=CRASHED" >> "$GITHUB_OUTPUT"
+          fi
+          cat out/verdict.txt
+
+      - name: Live session (tmate)
+        if: ${{ inputs.live }}
+        uses: mxschmitt/action-tmate@v3
+        with:
+          limit-access-to-actor: true
+
+      - name: Upload hasil tes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hasil-tes
+          path: out/
+          retention-days: 7
+
+      - name: Stop Redroid
+        if: always()
+        run: docker stop redroid || true
