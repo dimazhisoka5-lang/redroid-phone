@@ -132,7 +132,33 @@ jobs:
       - name: Download APK
         run: |
           set -euo pipefail
-          curl -L --fail -o /tmp/app.apk "${{ inputs.apk_url }}"
+          URL="${{ inputs.apk_url }}"
+          # Link Drive mentah (drive.google.com/file/d/<ID>/view) mengunduh
+          # halaman HTML, bukan APK — ubah otomatis ke direct download
+          # (berfungsi kalau file di-share "Anyone with the link";
+          # confirm=t melewati halaman warning virus-scan buat file gede).
+          if echo "$URL" | grep -q "drive.google.com"; then
+            ID=$(echo "$URL" | sed -nE 's#.*drive\.google\.com/file/d/([^/?]+).*#\1#p')
+            if [ -z "$ID" ]; then
+              ID=$(echo "$URL" | sed -nE 's#.*[?&]id=([^&]+).*#\1#p')
+            fi
+            if [ -z "$ID" ]; then
+              echo "::error::link Drive tapi file ID tidak ketemu di URL" >&2
+              exit 1
+            fi
+            echo "Drive link terdeteksi, file ID: ${ID}"
+            URL="https://drive.usercontent.google.com/download?id=${ID}&export=download&confirm=t"
+          fi
+          curl -L --fail -o /tmp/app.apk "$URL"
+          # Verifikasi: APK itu ZIP (2 byte pertama "PK"). Kalau yang
+          # keunduh HTML (mis. file belum di-share publik), gagal keras.
+          MAGIC=$(head -c 2 /tmp/app.apk)
+          if [ "$MAGIC" != "PK" ]; then
+            echo "::error::unduhan bukan APK (kemungkinan halaman HTML — cek sharing file)" >&2
+            head -c 300 /tmp/app.apk >&2
+            echo >&2
+            exit 1
+          fi
           ls -lh /tmp/app.apk
 
       - name: Install + launch + screenshot
