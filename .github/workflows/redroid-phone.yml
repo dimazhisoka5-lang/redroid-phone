@@ -29,6 +29,11 @@ on:
         required: false
         default: false
         type: boolean
+      frida_test:
+        description: "Uji hook Frida scripted di runner (tanpa tmate): attach ke gadget, tap tombol, cek hasil"
+        required: false
+        default: false
+        type: boolean
 
 env:
   REDROID_IMAGE: redroid/redroid:13.0.0_64only-latest
@@ -220,6 +225,60 @@ jobs:
             echo "verdict=CRASHED" >> "$GITHUB_OUTPUT"
           fi
           cat out/verdict.txt
+
+      - name: Frida hook test (scripted)
+        if: ${{ inputs.frida_test }}
+        run: |
+          set -euo pipefail
+          export ANDROID_SERIAL=localhost:5555
+          # frida-tools 14.13.2 = pasangan frida core 17.27.4 (gadget di APK).
+          python3 -m pip install --user --break-system-externally-managed "frida-tools==14.13.2" 2>&1 | tail -2
+          export PATH="$HOME/.local/bin:$PATH"
+          frida --version
+          # Gadget mendengarkan di 127.0.0.1:27042 di dalam HP; forward ke runner.
+          adb -s "${ANDROID_SERIAL}" forward tcp:27042 tcp:27042
+          # Attach + jalankan hook (frida-test/hook.js dari repo), log ke out/frida.log.
+          # Gadget menerima SATU client per start proses — jangan attach dua kali.
+          frida -H 127.0.0.1:27042 Gadget -l frida-test/hook.js > out/frida.log 2>&1 &
+          FRIDA_PID=$!
+          sleep 12
+          # Cari tombol CHECK PREMIUM dari dump UI, tap tengahnya (koordinat
+          # dihitung dari bounds, bukan ditebak — layout bisa beda antar HP).
+          adb -s "${ANDROID_SERIAL}" shell uiautomator dump /sdcard/uidump.xml
+          adb -s "${ANDROID_SERIAL}" pull /sdcard/uidump.xml out/uidump-before.xml
+          TAP=$(python3 - <<'EOF'
+          import re
+          s = open('out/uidump-before.xml').read()
+          m = re.search(r'<node[^>]*text="CHECK PREMIUM"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', s)
+          assert m, "tombol CHECK PREMIUM tidak ketemu di dump"
+          x1, y1, x2, y2 = map(int, m.groups())
+          print(f"{(x1+x2)//2} {(y1+y2)//2}")
+          EOF
+          )
+          echo "tap tombol di: $TAP"
+          adb -s "${ANDROID_SERIAL}" shell input tap $TAP
+          sleep 3
+          adb -s "${ANDROID_SERIAL}" shell screencap -p /sdcard/shot2.png
+          adb -s "${ANDROID_SERIAL}" pull /sdcard/shot2.png out/shot2.png
+          adb -s "${ANDROID_SERIAL}" shell uiautomator dump /sdcard/uidump2.xml
+          adb -s "${ANDROID_SERIAL}" pull /sdcard/uidump2.xml out/uidump-after.xml
+          kill $FRIDA_PID || true
+          sleep 1
+          # Verdict: hook terpasang + hook fire (listener terima send()) + UI jadi YES.
+          HOOK_INSTALLED=$(grep -c "hook installed" out/frida.log || true)
+          HOOK_FIRED=$(grep -c "hook fired" out/frida.log || true)
+          UI_YES=$(grep -c "Premium: YES" out/uidump-after.xml || true)
+          {
+            echo "hook_installed=${HOOK_INSTALLED}"
+            echo "hook_fired=${HOOK_FIRED}"
+            echo "ui_premium_yes=${UI_YES}"
+            if [ "${HOOK_INSTALLED}" -ge 1 ] && [ "${HOOK_FIRED}" -ge 1 ] && [ "${UI_YES}" -ge 1 ]; then
+              echo "FRIDA_HOOK_OK"
+            else
+              echo "FRIDA_HOOK_FAIL"
+            fi
+          } | tee out/frida-verdict.txt
+          grep -q "FRIDA_HOOK_OK" out/frida-verdict.txt
 
       - name: Live session (tmate)
         if: ${{ inputs.live }}
