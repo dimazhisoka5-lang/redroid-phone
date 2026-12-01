@@ -29,6 +29,11 @@ on:
         required: false
         default: ""
         type: string
+      taps2:
+        description: "Tap otomatis sesudah swipe, format 'x,y,tunggu; ...' — misal tombol Continue sesudah isi tanggal lahir"
+        required: false
+        default: ""
+        type: string
       live:
         description: "Sesi live via tmate (SSH) sesudah tes — buat kendali manual"
         required: false
@@ -230,6 +235,20 @@ jobs:
           fi
           adb -s "${ANDROID_SERIAL}" shell screencap -p /sdcard/shot2.png
           adb -s "${ANDROID_SERIAL}" pull /sdcard/shot2.png out/shot2.png || true
+          TAPS2="${{ inputs.taps2 }}"
+          if [ -n "$TAPS2" ]; then
+            OLDIFS="$IFS"; IFS=';'
+            for spec in $TAPS2; do
+              IFS=',' read -r tx ty tw <<< "$spec" || true
+              [ -z "${tx:-}" ] && continue
+              echo "tap2 ${tx},${ty} lalu tunggu ${tw:-2} detik"
+              adb -s "${ANDROID_SERIAL}" shell input tap "$tx" "$ty" || true
+              sleep "${tw:-2}" || true
+            done
+            IFS="$OLDIFS"
+          fi
+          adb -s "${ANDROID_SERIAL}" shell screencap -p /sdcard/shot3.png
+          adb -s "${ANDROID_SERIAL}" pull /sdcard/shot3.png out/shot3.png || true
           adb -s "${ANDROID_SERIAL}" shell dumpsys activity activities > out/dumpsys.txt || true
           adb -s "${ANDROID_SERIAL}" logcat -d > out/logcat.txt || true
           # Hitung fatal exception di logcat (pelajaran dari Musel): proses masih
