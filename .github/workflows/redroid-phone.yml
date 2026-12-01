@@ -24,6 +24,11 @@ on:
         required: false
         default: ""
         type: string
+      swipes:
+        description: "Swipe otomatis sesudah tap, format 'x1,y1,x2,y2,dur_ms; ...' (koordinat layar logis) — buat scroll feed"
+        required: false
+        default: ""
+        type: string
       live:
         description: "Sesi live via tmate (SSH) sesudah tes — buat kendali manual"
         required: false
@@ -211,6 +216,20 @@ jobs:
           fi
           adb -s "${ANDROID_SERIAL}" shell screencap -p /sdcard/shot1.png
           adb -s "${ANDROID_SERIAL}" pull /sdcard/shot1.png out/shot1.png
+          SWIPES="${{ inputs.swipes }}"
+          if [ -n "$SWIPES" ]; then
+            OLDIFS="$IFS"; IFS=';'
+            for spec in $SWIPES; do
+              IFS=',' read -r x1 y1 x2 y2 dur <<< "$spec" || true
+              [ -z "${x1:-}" ] && continue
+              echo "swipe ${x1},${y1} -> ${x2},${y2} dur ${dur:-300}ms"
+              adb -s "${ANDROID_SERIAL}" shell input swipe "$x1" "$y1" "$x2" "$y2" "${dur:-300}" || true
+              sleep 2 || true
+            done
+            IFS="$OLDIFS"
+          fi
+          adb -s "${ANDROID_SERIAL}" shell screencap -p /sdcard/shot2.png
+          adb -s "${ANDROID_SERIAL}" pull /sdcard/shot2.png out/shot2.png || true
           adb -s "${ANDROID_SERIAL}" shell dumpsys activity activities > out/dumpsys.txt || true
           adb -s "${ANDROID_SERIAL}" logcat -d > out/logcat.txt || true
           # Hitung fatal exception di logcat (pelajaran dari Musel): proses masih
