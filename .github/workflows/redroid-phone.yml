@@ -59,6 +59,11 @@ on:
         required: false
         default: ""
         type: string
+      frida_relaunch:
+        description: "Frida: force-stop + relaunch game sesudah attach pertama, supaya burst init (Lua init, setXXTEAKeyAndSign, xxtea_decrypt, hot-update) jalan di bawah hook sesi kedua — pakai kalau attach pertama telat dari burst awal (DragonBall)"
+        required: false
+        default: false
+        type: boolean
 
 env:
   REDROID_IMAGE: redroid/redroid:13.0.0_64only-latest
@@ -158,6 +163,22 @@ jobs:
           done
           adb devices -l
           adb -s localhost:5555 shell getprop ro.product.cpu.abi
+
+      - name: Install frida-tools (early, buat frida_relaunch)
+        if: ${{ inputs.frida_test && inputs.frida_relaunch }}
+        run: |
+          # Dipasang SEBELUM download + launch supaya attach pertama bisa
+          # jalan segera sesudah game dibuka. Latar: DragonBall — Lua init
+          # +2,2 dtk sesudah launch, attach lama +132 dtk karena pip install
+          # frida-tools baru jalan sesudah launch. Step Frida nanti melewati
+          # install kalau venv ini sudah ada. Jalur default
+          # (frida_relaunch=false) tidak menjalankan step ini sama sekali.
+          if ! python3 -m venv /tmp/frida-venv 2>/dev/null; then
+            sudo apt-get install -y --no-install-recommends python3-venv
+            python3 -m venv /tmp/frida-venv
+          fi
+          /tmp/frida-venv/bin/pip install -q "frida-tools==14.13.2" "frida==17.27.4" 2>&1 | tail -2
+          /tmp/frida-venv/bin/frida --version
 
       - name: Download APK
         run: |
@@ -286,11 +307,17 @@ jobs:
           export ANDROID_SERIAL=localhost:5555
           # frida-tools 14.13.2 = pasangan frida core 17.27.4 (gadget di APK).
           # Pakai venv (pip runner terlalu tua buat --break-system-externally-managed).
-          if ! python3 -m venv /tmp/frida-venv 2>/dev/null; then
-            sudo apt-get install -y --no-install-recommends python3-venv
-            python3 -m venv /tmp/frida-venv
+          # Kalau step early install (frida_relaunch) sudah memasang venv,
+          # lewati pip install di sini — attach pertama jadi lebih cepat.
+          if [ -x /tmp/frida-venv/bin/frida ]; then
+            echo "frida-tools sudah terpasang (early step), lewati pip install"
+          else
+            if ! python3 -m venv /tmp/frida-venv 2>/dev/null; then
+              sudo apt-get install -y --no-install-recommends python3-venv
+              python3 -m venv /tmp/frida-venv
+            fi
+            /tmp/frida-venv/bin/pip install -q "frida-tools==14.13.2" "frida==17.27.4" 2>&1 | tail -2
           fi
-          /tmp/frida-venv/bin/pip install -q "frida-tools==14.13.2" "frida==17.27.4" 2>&1 | tail -2
           # frida core HARUS sama persis dengan gadget di APK (17.27.4):
           # frida-tools saja tidak mengunci core-nya, pip bisa ambil yang lebih baru.
           export PATH="/tmp/frida-venv/bin:$PATH"
@@ -308,6 +335,55 @@ jobs:
           test -f "$HOOK" || { echo "::error::hook file tidak ada di repo: $HOOK" >&2; exit 1; }
           frida -H 127.0.0.1:27043 Gadget -l "$HOOK" > out/frida.log 2>&1 &
           FRIDA_PID=$!
+          # --- frida_relaunch: burst init jalan di bawah hook sesi kedua ---
+          # Sesi pertama di atas cuma sanity check (hook terpasang di proses
+          # lama — burst initnya sudah lewat). Sesudah itu game di-force-stop
+          # + relaunch: proses baru me-load gadget + Lua init + hot-update
+          # dari nol, dan sesi kedua attach ke proses baru itu. frida CLI
+          # sesi pertama mati bersama proses lama, jadi dimatikan eksplisit
+          # kalau masih hidup. Blok ini TIDAK jalan kalau frida_relaunch=false.
+          if [ "${{ inputs.frida_relaunch }}" = "true" ]; then
+            echo "== frida_relaunch: tunggu hook sesi pertama terpasang (maks 60 dtk) =="
+            for i in $(seq 1 60); do
+              if grep -q "semua hook terpasang" out/frida.log 2>/dev/null; then
+                echo "hook sesi pertama terpasang (cek ke-${i})"
+                break
+              fi
+              if grep -q "TIMEOUT" out/frida.log 2>/dev/null; then
+                echo "hook sesi pertama TIMEOUT (lib tidak termuat) — tetap lanjut relaunch"
+                break
+              fi
+              sleep 1
+            done
+            echo "hook installed sesi pertama: $(grep -c 'hook installed' out/frida.log || true)"
+            PKG="${{ steps.test.outputs.package }}"
+            echo "relaunch: force-stop ${PKG} lalu start ulang"
+            adb -s "${ANDROID_SERIAL}" shell logcat -c || true
+            date -u +"RELAUNCH_FORCE_STOP_UTC %Y-%m-%dT%H:%M:%S.%3NZ" | tee out/frida-relaunch.txt
+            adb -s "${ANDROID_SERIAL}" shell am force-stop "${PKG}"
+            sleep 2
+            ACT=$(adb -s "${ANDROID_SERIAL}" shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "${PKG}" 2>/dev/null | tail -1 | tr -d '\r')
+            echo "relaunch launcher activity: ${ACT}"
+            date -u +"RELAUNCH_START_UTC %Y-%m-%dT%H:%M:%S.%3NZ" | tee -a out/frida-relaunch.txt
+            adb -s "${ANDROID_SERIAL}" shell am start -n "${ACT}" || true
+            echo "menunggu gadget proses baru listen di 27042 (maks 90 dtk) ..."
+            for i in $(seq 1 90); do
+              if adb -s "${ANDROID_SERIAL}" shell logcat -d 2>/dev/null | grep -q "Listening on 127.0.0.1 TCP port 27042"; then
+                echo "gadget baru listen (cek ke-${i})"
+                break
+              fi
+              sleep 1
+            done
+            date -u +"RELAUNCH_GADGET_LISTEN_UTC %Y-%m-%dT%H:%M:%S.%3NZ" | tee -a out/frida-relaunch.txt
+            kill $FRIDA_PID 2>/dev/null || true
+            sleep 1
+            adb -s "${ANDROID_SERIAL}" forward tcp:27043 tcp:27042 || true
+            date -u +"RELAUNCH_ATTACH2_UTC %Y-%m-%dT%H:%M:%S.%3NZ" | tee -a out/frida-relaunch.txt
+            echo "--- RELAUNCH: sesi frida kedua mulai (attach ke proses baru) ---" >> out/frida.log
+            frida -H 127.0.0.1:27043 Gadget -l "$HOOK" >> out/frida.log 2>&1 &
+            FRIDA_PID=$!
+            echo "sesi frida kedua jalan (PID ${FRIDA_PID})"
+          fi
           # Tap selama jendela frida (picu load Lua / masuk battle selagi
           # hook aktif). Format sama dengan taps: "x,y,tunggu; ...".
           FTAPS="${{ inputs.frida_taps }}"
