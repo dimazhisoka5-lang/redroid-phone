@@ -77,6 +77,16 @@ function hookAll() {
     if (m === null) { send("log: " + LIB + " belum termuat"); return false; }
     const base = m.base;
     send("log: " + LIB + " base=" + base);
+    // Bukti alamat (praktek lanjutan 2026-12-03): log hasil resolve tiap hook
+    // — alamat export (kalau ketemu di .dynsym) vs base+offset (fallback).
+    // Kalau resolved == base+off, berarti export tidak ketemu dan fallback dipakai.
+    for (const name of Object.keys(OFF)) {
+        try {
+            const r = resolve(name);
+            send("log: addr " + name + " resolved=" + (r === null ? "null" : r.toString())
+                + " base+off=" + base.add(OFF[name]).toString());
+        } catch (e) { send("log: addr " + name + " ERROR: " + e); }
+    }
 
     // 1. Kunci runtime LuaStack (kemungkinan sudah lewat saat attach — tidak masalah)
     try {
