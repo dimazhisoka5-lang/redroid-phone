@@ -44,6 +44,21 @@ on:
         required: false
         default: false
         type: boolean
+      frida_hook:
+        description: "File hook Frida di repo (mis. frida-test/hook-dragonball.js)"
+        required: false
+        default: "frida-test/hook.js"
+        type: string
+      frida_wait:
+        description: "Berapa detik frida attach (tunggu hook fire)"
+        required: false
+        default: "180"
+        type: string
+      frida_taps:
+        description: "Tap selama jendela frida, format 'x,y,tunggu; ...' (picu load Lua / masuk battle selagi hook aktif)"
+        required: false
+        default: ""
+        type: string
 
 env:
   REDROID_IMAGE: redroid/redroid:13.0.0_64only-latest
@@ -283,42 +298,43 @@ jobs:
           # Gadget mendengarkan di 127.0.0.1:27042 di dalam HP; forward ke runner.
           # Host pakai 27043: 27042 di runner kadang sudah terpakai (bind gagal).
           adb -s "${ANDROID_SERIAL}" forward tcp:27043 tcp:27042
-          # Attach + jalankan hook (frida-test/hook.js dari repo), log ke out/frida.log.
-          # Gadget menerima SATU client per start proses — jangan attach dua kali.
-          frida -H 127.0.0.1:27043 Gadget -l frida-test/hook.js > out/frida.log 2>&1 &
+          # Hook generik per game: file hook dari input frida_hook (bukan
+          # lagi hardcode frida-test/hook.js + tombol CHECK PREMIUM).
+          # Hook script HARUS kirim send("hook installed: ...") saat hook
+          # terpasang dan send("hook fired: ...") saat hook fire — verdict
+          # dihitung dari dua marker itu di frida.log.
+          HOOK="${{ inputs.frida_hook }}"
+          echo "hook file: $HOOK"
+          test -f "$HOOK" || { echo "::error::hook file tidak ada di repo: $HOOK" >&2; exit 1; }
+          frida -H 127.0.0.1:27043 Gadget -l "$HOOK" > out/frida.log 2>&1 &
           FRIDA_PID=$!
-          sleep 12
-          # Cari tombol CHECK PREMIUM dari dump UI, tap tengahnya (koordinat
-          # dihitung dari bounds, bukan ditebak — layout bisa beda antar HP).
-          adb -s "${ANDROID_SERIAL}" shell uiautomator dump /sdcard/uidump.xml
-          adb -s "${ANDROID_SERIAL}" pull /sdcard/uidump.xml out/uidump-before.xml
-          TAP=$(python3 - <<'EOF'
-          import re
-          s = open('out/uidump-before.xml').read()
-          m = re.search(r'<node[^>]*text="CHECK PREMIUM"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', s)
-          assert m, "tombol CHECK PREMIUM tidak ketemu di dump"
-          x1, y1, x2, y2 = map(int, m.groups())
-          print(f"{(x1+x2)//2} {(y1+y2)//2}")
-          EOF
-          )
-          echo "tap tombol di: $TAP"
-          adb -s "${ANDROID_SERIAL}" shell input tap $TAP
-          sleep 3
-          adb -s "${ANDROID_SERIAL}" shell screencap -p /sdcard/shot2.png
-          adb -s "${ANDROID_SERIAL}" pull /sdcard/shot2.png out/shot2.png
-          adb -s "${ANDROID_SERIAL}" shell uiautomator dump /sdcard/uidump2.xml
-          adb -s "${ANDROID_SERIAL}" pull /sdcard/uidump2.xml out/uidump-after.xml
+          # Tap selama jendela frida (picu load Lua / masuk battle selagi
+          # hook aktif). Format sama dengan taps: "x,y,tunggu; ...".
+          FTAPS="${{ inputs.frida_taps }}"
+          if [ -n "$FTAPS" ]; then
+            OLDIFS="$IFS"; IFS=';'
+            for spec in $FTAPS; do
+              IFS=',' read -r tx ty tw <<< "$spec" || true
+              [ -z "${tx:-}" ] && continue
+              echo "frida tap ${tx},${ty} lalu tunggu ${tw:-2} detik"
+              adb -s "${ANDROID_SERIAL}" shell input tap "$tx" "$ty" || true
+              sleep "${tw:-2}" || true
+            done
+            IFS="$OLDIFS"
+          fi
+          sleep "${{ inputs.frida_wait }}"
           kill $FRIDA_PID || true
           sleep 1
-          # Verdict: hook terpasang + hook fire (listener terima send()) + UI jadi YES.
+          adb -s "${ANDROID_SERIAL}" shell screencap -p /sdcard/shot2.png
+          adb -s "${ANDROID_SERIAL}" pull /sdcard/shot2.png out/shot2.png || true
+          adb -s "${ANDROID_SERIAL}" shell logcat -d > out/logcat.txt || true
+          # Verdict: hook terpasang + hook fire (listener terima send()).
           HOOK_INSTALLED=$(grep -c "hook installed" out/frida.log || true)
           HOOK_FIRED=$(grep -c "hook fired" out/frida.log || true)
-          UI_YES=$(grep -c "Premium: YES" out/uidump-after.xml || true)
           {
             echo "hook_installed=${HOOK_INSTALLED}"
             echo "hook_fired=${HOOK_FIRED}"
-            echo "ui_premium_yes=${UI_YES}"
-            if [ "${HOOK_INSTALLED}" -ge 1 ] && [ "${HOOK_FIRED}" -ge 1 ] && [ "${UI_YES}" -ge 1 ]; then
+            if [ "${HOOK_INSTALLED}" -ge 1 ] && [ "${HOOK_FIRED}" -ge 1 ]; then
               echo "FRIDA_HOOK_OK"
             else
               echo "FRIDA_HOOK_FAIL"
