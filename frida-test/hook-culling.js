@@ -88,9 +88,9 @@ function hookLoadBuffer(exportName) {
 }
 
 function hookAll() {
-    const base = Module.findBaseAddress(LIB);
-    if (base === null) { send("log: " + LIB + " belum termuat"); return false; }
-    send("log: " + LIB + " base=" + base);
+    const mod0 = Process.findModuleByName(LIB);
+    if (mod0 === null) { send("log: " + LIB + " belum termuat"); return false; }
+    send("log: " + LIB + " base=" + mod0.base);
     hookLoadBuffer("luaLS_loadbuffer");   // TITIK DUMP UTAMA
     hookLoadBuffer("luaL_loadbufferx");   // cadangan
     // luaS_pcall: penanda eksekusi saja, log tiap 500x.
@@ -117,7 +117,7 @@ function hookAll() {
 let tries = 0;
 const timer = setInterval(function () {
     tries++;
-    if (Module.findBaseAddress(LIB) !== null) {
+    if (Process.findModuleByName(LIB) !== null) {
         clearInterval(timer);
         hookAll();
     } else if (tries > 600) {
