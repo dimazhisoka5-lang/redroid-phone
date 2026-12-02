@@ -61,18 +61,21 @@ function cstr(ptr, len) {
 }
 
 function resolve(name) {
-    const base = Module.findBaseAddress(LIB);
-    if (base === null) return null;
+    // Frida 17: static Module.findBaseAddress / Module.findExportByName
+    // DIHAPUS — pakai instance dari Process.findModuleByName (cek run 1).
+    const m = Process.findModuleByName(LIB);
+    if (m === null) return null;
     try {
-        const exp = Module.findExportByName(LIB, EXP[name]);
+        const exp = m.findExportByName(EXP[name]);
         if (exp !== null) return exp;
     } catch (e) {}
-    return base.add(OFF[name]);
+    return m.base.add(OFF[name]);
 }
 
 function hookAll() {
-    const base = Module.findBaseAddress(LIB);
-    if (base === null) { send("log: " + LIB + " belum termuat"); return false; }
+    const m = Process.findModuleByName(LIB);
+    if (m === null) { send("log: " + LIB + " belum termuat"); return false; }
+    const base = m.base;
     send("log: " + LIB + " base=" + base);
 
     // 1. Kunci runtime LuaStack (kemungkinan sudah lewat saat attach — tidak masalah)
@@ -208,9 +211,9 @@ function hookAll() {
 let tries = 0;
 const timer = setInterval(function () {
     tries++;
-    if (Module.findBaseAddress(LIB) !== null) {
+    if (Process.findModuleByName(LIB) !== null) {
         clearInterval(timer);
-        hookAll();
+        try { hookAll(); } catch (e) { send("log: hookAll ERROR: " + e); }
     } else if (tries > 120) {
         clearInterval(timer);
         send("log: TIMEOUT: " + LIB + " tidak termuat setelah 120 detik");
