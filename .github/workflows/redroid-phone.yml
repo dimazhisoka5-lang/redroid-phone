@@ -228,6 +228,10 @@ jobs:
           # menu mod melayang butuh SYSTEM_ALERT_WINDOW; kalau belum dikasih,
           # game bisa kelempar ke halaman Settings di tengah init lalu crash.
           adb -s "${ANDROID_SERIAL}" shell appops set --uid "${PKG}" SYSTEM_ALERT_WINDOW allow || true
+          # Izin "All files access" (MANAGE_EXTERNAL_STORAGE) dikasih juga
+          # sebelum launch, supaya aplikasi file manager (mis. ZArchiver)
+          # tidak macet di dialog izin di tengah tes.
+          adb -s "${ANDROID_SERIAL}" shell appops set --uid "${PKG}" MANAGE_EXTERNAL_STORAGE allow || true
           # Luncurkan: monkey dulu (cara standar per paket). Monkey pernah exit 251
           # tanpa pesan di Redroid ini, jadi jangan biarkan exit code-nya mematikan step.
           # Fallback: cari launcher activity lalu am start.
