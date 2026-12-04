@@ -310,6 +310,8 @@ jobs:
           adb -s "${ANDROID_SERIAL}" shell screencap -p /sdcard/shot3.png
           adb -s "${ANDROID_SERIAL}" pull /sdcard/shot3.png out/shot3.png || true
           adb -s "${ANDROID_SERIAL}" shell dumpsys activity activities > out/dumpsys.txt || true
+          # Tarik jejak ANR kalau ada (diagnosis hang/black screen di player).
+          adb -s "${ANDROID_SERIAL}" pull /data/anr/traces.txt out/anr-traces.txt || true
           adb -s "${ANDROID_SERIAL}" logcat -d > out/logcat.txt || true
           # Hitung fatal exception di logcat (pelajaran dari Musel): proses masih
           # hidup belum tentu sehat — 0 fatal = bersih.
