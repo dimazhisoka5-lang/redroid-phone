@@ -14,6 +14,11 @@ on:
         description: "URL unduhan langsung APK yang mau dites"
         required: true
         type: string
+      video_url:
+        description: "URL video contoh (opsional) — di-push ke /sdcard/Movies/ + media scan sebelum launch, buat tes playback"
+        required: false
+        default: ""
+        type: string
       wait_seconds:
         description: "Tunggu berapa detik sesudah game dibuka sebelum screenshot"
         required: false
@@ -211,6 +216,21 @@ jobs:
             exit 1
           fi
           ls -lh /tmp/app.apk
+
+      - name: Push test video (opsional)
+        if: ${{ inputs.video_url != '' }}
+        run: |
+          set -euo pipefail
+          export ANDROID_SERIAL=localhost:5555
+          curl -L --fail -o /tmp/test.mp4 "${{ inputs.video_url }}"
+          ls -lh /tmp/test.mp4
+          adb -s "${ANDROID_SERIAL}" shell mkdir -p /sdcard/Movies || true
+          adb -s "${ANDROID_SERIAL}" push /tmp/test.mp4 /sdcard/Movies/test-nightplayer.mp4
+          adb -s "${ANDROID_SERIAL}" shell ls -lh /sdcard/Movies/test-nightplayer.mp4
+          # Minta MediaScanner mengindeks file ini supaya muncul di Gallery/MediaStore.
+          adb -s "${ANDROID_SERIAL}" shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Movies/test-nightplayer.mp4 || true
+          sleep 3
+          adb -s "${ANDROID_SERIAL}" shell content query --uri content://media/external/video/media --projection _id:_data --where "_data like '%test-nightplayer%'" || true
 
       - name: Install + launch + screenshot
         id: test
