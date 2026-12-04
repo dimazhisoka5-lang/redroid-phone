@@ -44,6 +44,11 @@ on:
         required: false
         default: false
         type: boolean
+      rotate_off:
+        description: "Matikan rotasi otomatis sistem + paksa portrait sebelum launch (buat tes rotasi paksa dari patch, kondisi HP user: auto-rotate mati)"
+        required: false
+        default: false
+        type: boolean
       frida_test:
         description: "Uji hook Frida scripted di runner (tanpa tmate): attach ke gadget, tap tombol, cek hasil"
         required: false
@@ -252,6 +257,16 @@ jobs:
           # sebelum launch, supaya aplikasi file manager (mis. ZArchiver)
           # tidak macet di dialog izin di tengah tes.
           adb -s "${ANDROID_SERIAL}" shell appops set --uid "${PKG}" MANAGE_EXTERNAL_STORAGE allow || true
+          # rotate_off=true: matikan rotasi otomatis sistem + paksa portrait
+          # SEBELUM launch (kondisi HP user: auto-rotate mati). Kalau layar
+          # tetap muter ke landscape sesudah video jalan, itu dari patch
+          # aplikasi (D8/v paksa orientasi dari dimensi video), bukan sensor.
+          if [ "${{ inputs.rotate_off }}" = "true" ]; then
+            adb -s "${ANDROID_SERIAL}" shell settings put system accelerometer_rotation 0 || true
+            adb -s "${ANDROID_SERIAL}" shell settings put system user_rotation 0 || true
+            echo "accelerometer_rotation=$(adb -s "${ANDROID_SERIAL}" shell settings get system accelerometer_rotation | tr -d '\r')"
+            echo "user_rotation=$(adb -s "${ANDROID_SERIAL}" shell settings get system user_rotation | tr -d '\r')"
+          fi
           # Luncurkan: monkey dulu (cara standar per paket). Monkey pernah exit 251
           # tanpa pesan di Redroid ini, jadi jangan biarkan exit code-nya mematikan step.
           # Fallback: cari launcher activity lalu am start.
