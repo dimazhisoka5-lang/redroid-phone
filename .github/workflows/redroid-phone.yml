@@ -44,11 +44,6 @@ on:
         required: false
         default: false
         type: boolean
-      rotate_off:
-        description: "Matikan rotasi otomatis sistem + paksa portrait sebelum launch (buat tes rotasi paksa dari patch, kondisi HP user: auto-rotate mati)"
-        required: false
-        default: false
-        type: boolean
       frida_test:
         description: "Uji hook Frida scripted di runner (tanpa tmate): attach ke gadget, tap tombol, cek hasil"
         required: false
@@ -71,6 +66,26 @@ on:
         type: string
       frida_relaunch:
         description: "Frida: force-stop + relaunch game sesudah attach pertama, supaya burst init (Lua init, setXXTEAKeyAndSign, xxtea_decrypt, hot-update) jalan di bawah hook sesi kedua — pakai kalau attach pertama telat dari burst awal (DragonBall)"
+        required: false
+        default: false
+        type: boolean
+      dexdump:
+        description: "Dump dex dari memori pakai frida-dexdump (buat aplikasi packer/shell kayak APKBunker — APK harus sudah disuntik Frida gadget, listen 27042)"
+        required: false
+        default: false
+        type: boolean
+      dexdump_wait:
+        description: "Tunggu berapa detik sesudah launch sebelum dump (beri waktu shell dekrip dex)"
+        required: false
+        default: "60"
+        type: string
+      rotate_off:
+        description: "Matikan auto-rotate sistem (accelerometer_rotation=0 + user_rotation=0) sebelum launch — reproduksi HP user yang rotasi sistemnya mati (tes NightPlayer v5)"
+        required: false
+        default: false
+        type: boolean
+      rate_forge:
+        description: "Tulis prefs rating palsu (count 999, first run 7 hari lalu, watch_video=true) sebelum launch — paksa pemicu dialog rating (tes NightPlayer v5)"
         required: false
         default: false
         type: boolean
@@ -257,15 +272,43 @@ jobs:
           # sebelum launch, supaya aplikasi file manager (mis. ZArchiver)
           # tidak macet di dialog izin di tengah tes.
           adb -s "${ANDROID_SERIAL}" shell appops set --uid "${PKG}" MANAGE_EXTERNAL_STORAGE allow || true
-          # rotate_off=true: matikan rotasi otomatis sistem + paksa portrait
-          # SEBELUM launch (kondisi HP user: auto-rotate mati). Kalau layar
-          # tetap muter ke landscape sesudah video jalan, itu dari patch
-          # aplikasi (D8/v paksa orientasi dari dimensi video), bukan sensor.
+          # --- Hook tes v5 (NightPlayer): rotate_off / rate_forge ---
+          # Semua perintah di sini dijaga `|| true` (step ini set -euo
+          # pipefail): hook gagal tidak boleh mematikan tes utama.
           if [ "${{ inputs.rotate_off }}" = "true" ]; then
             adb -s "${ANDROID_SERIAL}" shell settings put system accelerometer_rotation 0 || true
             adb -s "${ANDROID_SERIAL}" shell settings put system user_rotation 0 || true
-            echo "accelerometer_rotation=$(adb -s "${ANDROID_SERIAL}" shell settings get system accelerometer_rotation | tr -d '\r')"
-            echo "user_rotation=$(adb -s "${ANDROID_SERIAL}" shell settings get system user_rotation | tr -d '\r')"
+            {
+              echo "accelerometer_rotation=$(adb -s "${ANDROID_SERIAL}" shell settings get system accelerometer_rotation 2>/dev/null | tr -d '\r')"
+              echo "user_rotation=$(adb -s "${ANDROID_SERIAL}" shell settings get system user_rotation 2>/dev/null | tr -d '\r')"
+            } > out/rotation.txt || true
+            cat out/rotation.txt || true
+          fi
+          if [ "${{ inputs.rate_forge }}" = "true" ]; then
+            adb -s "${ANDROID_SERIAL}" shell am force-stop "${PKG}" || true
+            sleep 1
+            FORGE_UID=$(adb -s "${ANDROID_SERIAL}" shell dumpsys package "${PKG}" 2>/dev/null | grep -m1 userId= | sed -E 's/.*userId=([0-9]+).*/\1/' | tr -d '\r' || true)
+            echo "forge pkg uid=${FORGE_UID}" || true
+            FORGE_FIRST_RUN_MS=$(( ($(date +%s) - 7*86400) * 1000 ))
+            cat > /tmp/rate_app_prefs.xml <<EOF
+          <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+          <map>
+              <int name="pref_page_activity_count" value="999" />
+              <boolean name="pref_rated" value="false" />
+              <long name="pref_first_run_time" value="${FORGE_FIRST_RUN_MS}" />
+              <boolean name="pref_user_watch_video" value="true" />
+              <boolean name="pref_user_watch_popup_shown" value="false" />
+          </map>
+          EOF
+            adb -s "${ANDROID_SERIAL}" shell mkdir -p /data/data/"${PKG}"/shared_prefs || true
+            adb -s "${ANDROID_SERIAL}" push /tmp/rate_app_prefs.xml /data/data/"${PKG}"/shared_prefs/rate_app_prefs.xml || true
+            if [ -n "${FORGE_UID}" ]; then
+              adb -s "${ANDROID_SERIAL}" shell chown "${FORGE_UID}:${FORGE_UID}" /data/data/"${PKG}"/shared_prefs/rate_app_prefs.xml || true
+              adb -s "${ANDROID_SERIAL}" shell chmod 660 /data/data/"${PKG}"/shared_prefs/rate_app_prefs.xml || true
+              adb -s "${ANDROID_SERIAL}" shell chown "${FORGE_UID}:${FORGE_UID}" /data/data/"${PKG}"/shared_prefs || true
+            fi
+            adb -s "${ANDROID_SERIAL}" shell cat /data/data/"${PKG}"/shared_prefs/rate_app_prefs.xml > out/rate-prefs.txt 2>/dev/null || echo "forge: prefs tidak terbaca" > out/rate-prefs.txt
+            cat out/rate-prefs.txt || true
           fi
           # Luncurkan: monkey dulu (cara standar per paket). Monkey pernah exit 251
           # tanpa pesan di Redroid ini, jadi jangan biarkan exit code-nya mematikan step.
@@ -340,6 +383,45 @@ jobs:
             echo "verdict=CRASHED" >> "$GITHUB_OUTPUT"
           fi
           cat out/verdict.txt
+
+      - name: Frida dex dump (packer/shell)
+        if: ${{ inputs.dexdump }}
+        run: |
+          set -euo pipefail
+          export ANDROID_SERIAL=localhost:5555
+          # Dump dex yang sudah di-dekrip shell dari memori proses, pakai
+          # frida-dexdump (hluwa/FRIDA-DEXDump). Syarat: APK sudah disuntik
+          # Frida gadget (listen 127.0.0.1:27042) + aplikasi sudah jalan
+          # cukup lama sampai shell selesai dekrip dex (dexdump_wait).
+          # frida core HARUS sama persis dengan gadget di APK (17.27.4).
+          if ! python3 -m venv /tmp/frida-venv 2>/dev/null; then
+            sudo apt-get install -y --no-install-recommends python3-venv
+            python3 -m venv /tmp/frida-venv
+          fi
+          /tmp/frida-venv/bin/pip install -q "frida-tools==14.13.2" "frida==17.27.4" "frida-dexdump" 2>&1 | tail -2
+          export PATH="/tmp/frida-venv/bin:$PATH"
+          frida --version
+          frida-dexdump --version || true
+          PKG="${{ steps.test.outputs.package }}"
+          echo "package=${PKG}"
+          # Pastikan proses masih jalan + gadget listen.
+          adb -s "${ANDROID_SERIAL}" shell pidof "${PKG}" || echo "proses tidak jalan (lanjut coba dump)"
+          adb -s "${ANDROID_SERIAL}" shell logcat -d 2>/dev/null | grep -m1 "Listening on 127.0.0.1 TCP port 27042" || echo "gadget listen belum ketemu di logcat (lanjut coba dump)"
+          adb -s "${ANDROID_SERIAL}" forward tcp:27043 tcp:27042
+          echo "tunggu ${{ inputs.dexdump_wait }} detik sebelum dump (shell dekrip dex) ..."
+          sleep "${{ inputs.dexdump_wait }}"
+          mkdir -p out/dexdump
+          # -n Gadget: attach ke proses gadget (Frida server di HP).
+          # -d: deep search (cari dex yang header-nya rusak).
+          # -o: folder output. Kalau -n Gadget gagal, fallback -F (frontmost).
+          frida-dexdump -H 127.0.0.1:27043 -n Gadget -d -o out/dexdump/ 2>&1 | tee out/dexdump.log || \
+            frida-dexdump -H 127.0.0.1:27043 -F -d -o out/dexdump/ 2>&1 | tee -a out/dexdump.log || true
+          echo "== hasil dump =="
+          ls -lh out/dexdump/ || echo "folder dexdump kosong"
+          for f in out/dexdump/*.dex; do
+            [ -f "$f" ] && python3 -c "import sys; d=open(sys.argv[1],'rb').read(8); print(sys.argv[1], d)" "$f" || true
+          done
+          echo "dexdump selesai"
 
       - name: Frida hook test (scripted)
         if: ${{ inputs.frida_test }}
