@@ -202,7 +202,7 @@ jobs:
             sudo apt-get install -y --no-install-recommends python3-venv
             python3 -m venv /tmp/frida-venv
           fi
-          /tmp/frida-venv/bin/pip install -q "frida-tools==14.13.2" "frida==17.27.4" 2>&1 | tail -2
+          /tmp/frida-venv/bin/pip install -q "frida-tools==14.13.2" "frida==17.31.0" 2>&1 | tail -2
           /tmp/frida-venv/bin/frida --version
 
       - name: Download APK
@@ -393,12 +393,12 @@ jobs:
           # frida-dexdump (hluwa/FRIDA-DEXDump). Syarat: APK sudah disuntik
           # Frida gadget (listen 127.0.0.1:27042) + aplikasi sudah jalan
           # cukup lama sampai shell selesai dekrip dex (dexdump_wait).
-          # frida core HARUS sama persis dengan gadget di APK (17.27.4).
+          # frida core HARUS sama persis dengan gadget di APK (17.31.0).
           if ! python3 -m venv /tmp/frida-venv 2>/dev/null; then
             sudo apt-get install -y --no-install-recommends python3-venv
             python3 -m venv /tmp/frida-venv
           fi
-          /tmp/frida-venv/bin/pip install -q "frida-tools==14.13.2" "frida==17.27.4" "frida-dexdump" 2>&1 | tail -2
+          /tmp/frida-venv/bin/pip install -q "frida-tools==14.13.2" "frida==17.31.0" "frida-dexdump" 2>&1 | tail -2
           export PATH="/tmp/frida-venv/bin:$PATH"
           frida --version
           frida-dexdump --version || true
@@ -428,7 +428,7 @@ jobs:
         run: |
           set -euo pipefail
           export ANDROID_SERIAL=localhost:5555
-          # frida-tools 14.13.2 = pasangan frida core 17.27.4 (gadget di APK).
+          # frida-tools 14.13.2 = pasangan frida core 17.31.0 (gadget di APK).
           # Pakai venv (pip runner terlalu tua buat --break-system-externally-managed).
           # Kalau step early install (frida_relaunch) sudah memasang venv,
           # lewati pip install di sini — attach pertama jadi lebih cepat.
@@ -439,9 +439,9 @@ jobs:
               sudo apt-get install -y --no-install-recommends python3-venv
               python3 -m venv /tmp/frida-venv
             fi
-            /tmp/frida-venv/bin/pip install -q "frida-tools==14.13.2" "frida==17.27.4" 2>&1 | tail -2
+            /tmp/frida-venv/bin/pip install -q "frida-tools==14.13.2" "frida==17.31.0" 2>&1 | tail -2
           fi
-          # frida core HARUS sama persis dengan gadget di APK (17.27.4):
+          # frida core HARUS sama persis dengan gadget di APK (17.31.0):
           # frida-tools saja tidak mengunci core-nya, pip bisa ambil yang lebih baru.
           export PATH="/tmp/frida-venv/bin:$PATH"
           frida --version
