@@ -12,7 +12,7 @@ Usage:
   3) python3 frida/capture_pairip.py -p <package> -c <junk_classes.txt> -o pairip.json
   4) java -jar RePairip.jar -i app.apks -t pairip.json
 """
-import argparse, json, subprocess, sys, time
+import argparse, json, os, subprocess, sys, time
 
 def build_js(classes):
     return r'''
@@ -64,7 +64,8 @@ def resolve_pid(dev, package, serial=None):
             return dev.get_process(int(package)).pid
         except Exception:
             pass
-    cmd = ["adb"] + (["-s", serial] if serial else []) + ["shell", "pidof", package]
+    ser = serial if serial and "@" not in serial and ":" not in serial.replace("localhost:","") else os.environ.get("ANDROID_SERIAL")
+    cmd = ["adb"] + (["-s", ser] if ser else []) + ["shell", "pidof", package]
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=5).stdout.strip()
     except Exception:
