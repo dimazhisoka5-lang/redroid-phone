@@ -110,6 +110,12 @@ on:
         default: "com.lonelycatgames.Xplore"
         type: string
 
+      live_record_test:
+        description: "Tes guest TikTok LIVE record pause/resume (live-record-test.py)"
+        required: false
+        default: false
+        type: boolean
+
 env:
   REDROID_IMAGE: redroid/redroid:13.0.0_64only-latest
   SERIAL: localhost:5555
@@ -616,6 +622,16 @@ jobs:
             fi
           } | tee out/frida-verdict.txt
           grep -q "FRIDA_HOOK_OK" out/frida-verdict.txt
+
+      - name: Tes guest LIVE record pause/resume
+        if: ${{ inputs.live_record_test }}
+        run: |
+          sudo apt-get install -y --no-install-recommends ffmpeg >/dev/null 2>&1 || true
+          python3 live-record-test.py || true
+          cat out/live-verdict.txt || true
+          adb -s localhost:5555 logcat -d > out/logcat.txt || true
+          grep -c "FATAL EXCEPTION" out/logcat.txt > out/fatal.txt || echo "0" > out/fatal.txt
+          echo "fatal exceptions: $(cat out/fatal.txt)"
 
       - name: Cek tmate bisa dipakai?
         id: cek-tmate
