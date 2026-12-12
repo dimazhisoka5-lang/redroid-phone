@@ -125,7 +125,7 @@ def onboarding():
             tap(cont, 4)
             continue
         # layar onboarding lain
-        for label in ("Skip", "Lewati", "Not now", "Nanti saja", "Deny", "Don't allow",
+        for label in ("Get started", "Mulai", "Skip", "Lewati", "Not now", "Nanti saja", "Deny", "Don't allow",
                       "Start watching", "Mulai menonton", "Next", "Berikutnya",
                       "Confirm", "Konfirmasi", "Agree", "Setuju", "OK"):
             n = find(nodes, label)
@@ -166,7 +166,7 @@ def enter_live():
         if chip_node(nodes):
             return True
         # mungkin kena dialog login: cari tutup/skip
-        for label in ("Skip", "Not now", "Log in later", "Nanti saja"):
+        for label in ("Get started", "Mulai", "Skip", "Not now", "Log in later", "Nanti saja"):
             n = find(nodes, label)
             if n:
                 tap(n, 3)
@@ -267,4 +267,8 @@ def main():
     return 0
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        rc = main()
+    finally:
+        open(os.path.join(OUT, "live-test.log"), "w").write("\n".join(LOG) + "\n")
+    sys.exit(rc)
