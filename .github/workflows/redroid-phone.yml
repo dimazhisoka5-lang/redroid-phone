@@ -438,14 +438,14 @@ jobs:
             adb -s "${ANDROID_SERIAL}" shell 'nohup /data/local/tmp/frida-server -D >/data/local/tmp/frida.log 2>&1 &'
           sleep 3
           adb -s "${ANDROID_SERIAL}" shell 'pidof frida-server; cat /data/local/tmp/frida.log' | tee $OUT/frida-server-start.txt || true
-          adb -s "${ANDROID_SERIAL}" forward tcp:27042 tcp:27042
+          adb -s "${ANDROID_SERIAL}" forward tcp:27043 tcp:27042
           if ! python3 -m venv /tmp/frida16-venv 2>/dev/null; then
             sudo apt-get install -y --no-install-recommends python3-venv
             python3 -m venv /tmp/frida16-venv
           fi
           /tmp/frida16-venv/bin/pip install -q "frida==16.7.19" 2>&1 | tail -2
           cd "$GITHUB_WORKSPACE"
-          /tmp/frida16-venv/bin/python frida-test/capture_pairip.py -p "${PKG}" -c frida-test/pairip-junk-xplore45600.txt -o "$OUT/pairip.json" -d 127.0.0.1:27042 2>&1 | tee $OUT/capture.log
+          /tmp/frida16-venv/bin/python frida-test/capture_pairip.py -p "${PKG}" -c frida-test/pairip-junk-xplore45600.txt -o "$OUT/pairip.json" -d 127.0.0.1:27043 2>&1 | tee $OUT/capture.log
           ls -lh $OUT/pairip.json && head -c 400 $OUT/pairip.json
           adb -s "${ANDROID_SERIAL}" logcat -d > $OUT/logcat.txt || true
           grep -c "FATAL EXCEPTION" $OUT/logcat.txt > $OUT/fatal.txt || echo "0" > $OUT/fatal.txt
