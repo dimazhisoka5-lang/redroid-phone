@@ -95,6 +95,7 @@ def selected_year(nodes):
     return int(mid["text"].strip()), mid
 
 def onboarding():
+    onboarding.age_done = False
     for i in range(30):
         nodes = dump()
         texts = [n["text"] for n in nodes if n["text"]]
@@ -107,20 +108,27 @@ def onboarding():
             continue
         year, ynode = selected_year(nodes)
         cont = find(nodes, "Continue", "Lanjutkan")
-        if cont and find(nodes, "Birthday", contains=True):
-            # roda tanggal tidak terbaca dump: geser kolom tahun (x~540)
-            # ke bawah sampai Continue enabled (cukup umur)
-            for k in range(60):
-                nodes = dump()
-                cont = find(nodes, "Continue", "Lanjutkan")
-                if cont and cont["enabled"]:
-                    log(f"age gate: Continue enabled sesudah {k} swipe")
+        if cont and find(nodes, "Birthday", contains=True) and not onboarding.age_done:
+            onboarding.age_done = True
+            # roda tanggal tidak terbaca dump: swipe batch kolom tahun,
+            # cek Continue enabled tiap batch (cukup umur)
+            for (y1, y2) in [(575, 855), (855, 575)]:
+                enabled = False
+                for batch in range(8):
+                    for _ in range(8):
+                        swipe(540, y1, 540, y2, 120, 0.3)
+                    shot(f"age-gate-{y1}-{batch}")
+                    nodes = dump()
+                    cont = find(nodes, "Continue", "Lanjutkan")
+                    log(f"age gate y{y1} batch{batch} continue_enabled={bool(cont and cont['enabled'])}")
+                    if cont and cont["enabled"]:
+                        enabled = True
+                        break
+                if enabled:
                     break
-                swipe(540, 575, 540, 855, 150, 1)
-            shot("age-gate")
             nodes = dump()
             cont = find(nodes, "Continue", "Lanjutkan")
-            if cont:
+            if cont and cont["enabled"]:
                 tap(cont, 5)
             continue
         if year and cont:
