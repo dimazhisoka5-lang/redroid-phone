@@ -107,6 +107,22 @@ def onboarding():
             continue
         year, ynode = selected_year(nodes)
         cont = find(nodes, "Continue", "Lanjutkan")
+        if cont and find(nodes, "Birthday", contains=True):
+            # roda tanggal tidak terbaca dump: geser kolom tahun (x~540)
+            # ke bawah sampai Continue enabled (cukup umur)
+            for k in range(60):
+                nodes = dump()
+                cont = find(nodes, "Continue", "Lanjutkan")
+                if cont and cont["enabled"]:
+                    log(f"age gate: Continue enabled sesudah {k} swipe")
+                    break
+                swipe(540, 575, 540, 855, 150, 1)
+            shot("age-gate")
+            nodes = dump()
+            cont = find(nodes, "Continue", "Lanjutkan")
+            if cont:
+                tap(cont, 5)
+            continue
         if year and cont:
             if year > 2007:
                 # geser roda tahun turun (swipe ke bawah = tahun berkurang)
