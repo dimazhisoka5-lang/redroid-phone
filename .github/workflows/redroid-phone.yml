@@ -89,6 +89,21 @@ on:
         required: false
         default: false
         type: boolean
+      pairip_dump:
+        description: "Dump pairip.json (RePairip): instal split ori Play-signed dari .apks, launch, frida-server 16.7.19 root, capture junk classes"
+        required: false
+        default: false
+        type: boolean
+      pairip_apks_url:
+        description: "URL .apks ori buat pairip_dump (link Drive mentah bisa, file harus link-publik sementara)"
+        required: false
+        default: ""
+        type: string
+      pairip_pkg:
+        description: "Package target pairip_dump"
+        required: false
+        default: "com.lonelycatgames.Xplore"
+        type: string
 
 env:
   REDROID_IMAGE: redroid/redroid:13.0.0_64only-latest
@@ -202,10 +217,11 @@ jobs:
             sudo apt-get install -y --no-install-recommends python3-venv
             python3 -m venv /tmp/frida-venv
           fi
-          /tmp/frida-venv/bin/pip install -q "frida-tools==14.13.2" "frida==17.31.0" 2>&1 | tail -2
+          /tmp/frida-venv/bin/pip install -q "frida-tools==14.13.2" "frida==17.27.4" 2>&1 | tail -2
           /tmp/frida-venv/bin/frida --version
 
       - name: Download APK
+        if: ${{ !inputs.pairip_dump }}
         run: |
           set -euo pipefail
           URL="${{ inputs.apk_url }}"
@@ -254,6 +270,7 @@ jobs:
 
       - name: Install + launch + screenshot
         id: test
+        if: ${{ !inputs.pairip_dump }}
         run: |
           set -euo pipefail
           export ANDROID_SERIAL=localhost:5555
@@ -384,6 +401,56 @@ jobs:
           fi
           cat out/verdict.txt
 
+      - name: PairIP dump pairip.json (Frida 16.x)
+        if: ${{ inputs.pairip_dump }}
+        run: |
+          set -euo pipefail
+          export ANDROID_SERIAL=localhost:5555
+          PKG="${{ inputs.pairip_pkg }}"
+          mkdir -p out
+          URL="${{ inputs.pairip_apks_url }}"
+          if echo "$URL" | grep -q "drive.google.com"; then
+            ID=$(echo "$URL" | sed -nE 's#.*drive\.google\.com/file/d/([^/?]+).*#\1#p')
+            [ -z "$ID" ] && ID=$(echo "$URL" | sed -nE 's#.*[?&]id=([^&]+).*#\1#p')
+            URL="https://drive.usercontent.google.com/download?id=${ID}&export=download&confirm=t"
+          fi
+          curl -L --fail -o /tmp/app.apks "$URL"
+          MAGIC=$(head -c 2 /tmp/app.apks); [ "$MAGIC" = "PK" ] || { echo "::error::unduhan bukan .apks"; head -c 300 /tmp/app.apks; exit 1; }
+          ls -lh /tmp/app.apks; md5sum /tmp/app.apks | tee out/apks-md5.txt
+          mkdir -p /tmp/splits && cd /tmp/splits && unzip -o -q /tmp/app.apks && ls -la
+          adb -s "${ANDROID_SERIAL}" install-multiple -r -g base.apk split_config.*.apk
+          adb -s "${ANDROID_SERIAL}" shell appops set --uid "${PKG}" MANAGE_EXTERNAL_STORAGE allow || true
+          adb -s "${ANDROID_SERIAL}" shell monkey -p "${PKG}" -c android.intent.category.LAUNCHER 1 || true
+          ACT=$(adb -s "${ANDROID_SERIAL}" shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "${PKG}" 2>/dev/null | tail -1 | tr -d '\r')
+          echo "launcher: ${ACT}"
+          [ -n "${ACT}" ] && adb -s "${ANDROID_SERIAL}" shell am start -n "${ACT}" || true
+          sleep 25
+          adb -s "${ANDROID_SERIAL}" shell pidof "${PKG}" | tee out/pid.txt
+          adb -s "${ANDROID_SERIAL}" shell screencap -p /sdcard/shot0.png && adb -s "${ANDROID_SERIAL}" pull /sdcard/shot0.png out/shot0.png || true
+          # frida-server 16.7.19 arm64
+          curl -L --fail -o /tmp/frida-server.xz "https://github.com/frida/frida/releases/download/16.7.19/frida-server-16.7.19-android-arm64.xz"
+          unxz -f /tmp/frida-server.xz
+          adb -s "${ANDROID_SERIAL}" push /tmp/frida-server /data/local/tmp/frida-server
+          adb -s "${ANDROID_SERIAL}" shell chmod 755 /data/local/tmp/frida-server
+          adb -s "${ANDROID_SERIAL}" shell id | tee out/adb-id.txt
+          adb -s "${ANDROID_SERIAL}" shell '/data/local/tmp/frida-server --version' | tee out/frida-server-version.txt
+          adb -s "${ANDROID_SERIAL}" shell 'nohup su 0 /data/local/tmp/frida-server -D >/data/local/tmp/frida.log 2>&1 &' || \
+            adb -s "${ANDROID_SERIAL}" shell 'nohup /data/local/tmp/frida-server -D >/data/local/tmp/frida.log 2>&1 &'
+          sleep 3
+          adb -s "${ANDROID_SERIAL}" shell 'pidof frida-server; cat /data/local/tmp/frida.log' | tee out/frida-server-start.txt || true
+          adb -s "${ANDROID_SERIAL}" forward tcp:27042 tcp:27042
+          if ! python3 -m venv /tmp/frida16-venv 2>/dev/null; then
+            sudo apt-get install -y --no-install-recommends python3-venv
+            python3 -m venv /tmp/frida16-venv
+          fi
+          /tmp/frida16-venv/bin/pip install -q "frida==16.7.19" 2>&1 | tail -2
+          cd "$GITHUB_WORKSPACE"
+          /tmp/frida16-venv/bin/python frida-test/capture_pairip.py -p "${PKG}" -c frida-test/pairip-junk-xplore45600.txt -o out/pairip.json -d 127.0.0.1:27042 2>&1 | tee out/capture.log
+          ls -lh out/pairip.json && head -c 400 out/pairip.json
+          adb -s "${ANDROID_SERIAL}" logcat -d > out/logcat.txt || true
+          grep -c "FATAL EXCEPTION" out/logcat.txt > out/fatal.txt || echo "0" > out/fatal.txt
+          echo "RUNNING" > out/verdict.txt
+
       - name: Frida dex dump (packer/shell)
         if: ${{ inputs.dexdump }}
         run: |
@@ -393,12 +460,12 @@ jobs:
           # frida-dexdump (hluwa/FRIDA-DEXDump). Syarat: APK sudah disuntik
           # Frida gadget (listen 127.0.0.1:27042) + aplikasi sudah jalan
           # cukup lama sampai shell selesai dekrip dex (dexdump_wait).
-          # frida core HARUS sama persis dengan gadget di APK (17.31.0).
+          # frida core HARUS sama persis dengan gadget di APK (17.27.4).
           if ! python3 -m venv /tmp/frida-venv 2>/dev/null; then
             sudo apt-get install -y --no-install-recommends python3-venv
             python3 -m venv /tmp/frida-venv
           fi
-          /tmp/frida-venv/bin/pip install -q "frida-tools==14.13.2" "frida==17.31.0" "frida-dexdump" 2>&1 | tail -2
+          /tmp/frida-venv/bin/pip install -q "frida-tools==14.13.2" "frida==17.27.4" "frida-dexdump" 2>&1 | tail -2
           export PATH="/tmp/frida-venv/bin:$PATH"
           frida --version
           frida-dexdump --version || true
@@ -428,7 +495,7 @@ jobs:
         run: |
           set -euo pipefail
           export ANDROID_SERIAL=localhost:5555
-          # frida-tools 14.13.2 = pasangan frida core 17.31.0 (gadget di APK).
+          # frida-tools 14.13.2 = pasangan frida core 17.27.4 (gadget di APK).
           # Pakai venv (pip runner terlalu tua buat --break-system-externally-managed).
           # Kalau step early install (frida_relaunch) sudah memasang venv,
           # lewati pip install di sini — attach pertama jadi lebih cepat.
@@ -439,9 +506,9 @@ jobs:
               sudo apt-get install -y --no-install-recommends python3-venv
               python3 -m venv /tmp/frida-venv
             fi
-            /tmp/frida-venv/bin/pip install -q "frida-tools==14.13.2" "frida==17.31.0" 2>&1 | tail -2
+            /tmp/frida-venv/bin/pip install -q "frida-tools==14.13.2" "frida==17.27.4" 2>&1 | tail -2
           fi
-          # frida core HARUS sama persis dengan gadget di APK (17.31.0):
+          # frida core HARUS sama persis dengan gadget di APK (17.27.4):
           # frida-tools saja tidak mengunci core-nya, pip bisa ambil yang lebih baru.
           export PATH="/tmp/frida-venv/bin:$PATH"
           frida --version
