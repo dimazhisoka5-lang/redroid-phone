@@ -96,6 +96,7 @@ def selected_year(nodes):
 
 def onboarding():
     onboarding.age_done = False
+    onboarding.lets_back = False
     for i in range(30):
         nodes = dump()
         texts = [n["text"] for n in nodes if n["text"]]
@@ -105,6 +106,18 @@ def onboarding():
         got = find(nodes, "GOT IT", "Got it")
         if got:
             tap(got, 2)
+            continue
+        lets = find(nodes, "Let's go", "Let’s go")
+        if lets:
+            if not onboarding.lets_back:
+                onboarding.lets_back = True
+                log("dialog Let's go: coba back")
+                shell("input keyevent 4")
+                time.sleep(3)
+                shot("lets-go-back")
+            else:
+                tap(lets, 5)
+                shot("lets-go-tap")
             continue
         year, ynode = selected_year(nodes)
         cont = find(nodes, "Continue", "Lanjutkan")
