@@ -39,6 +39,11 @@ on:
         required: false
         default: ""
         type: string
+      seq:
+        description: "Urutan aksi sesudah taps2: 'tap:x,y,tunggu; text:BASE64,tunggu; key:KODE,tunggu; swipe:x1,y1,x2,y2,dur,tunggu; shot:nama' — text base64, isi tidak di-echo ke log"
+        required: false
+        default: ""
+        type: string
       live:
         description: "Sesi live via tmate (SSH) sesudah tes — buat kendali manual"
         required: false
@@ -399,6 +404,51 @@ jobs:
           fi
           adb -s "${ANDROID_SERIAL}" shell screencap -p /sdcard/shot3.png
           adb -s "${ANDROID_SERIAL}" pull /sdcard/shot3.png out/shot3.png || true
+          # Urutan aksi campuran (onboarding/login): tap/text/key/swipe/shot.
+          # text dikirim base64 supaya karakter spesial aman; isinya TIDAK
+          # di-echo ke log (jangan kirim password lewat input ini — input
+          # workflow_dispatch bisa terlihat dari metadata run repo publik).
+          SEQ="${{ inputs.seq }}"
+          if [ -n "$SEQ" ]; then
+            OLDIFS="$IFS"; IFS=';'
+            for spec in $SEQ; do
+              spec="$(echo "$spec" | sed 's/^ *//;s/ *$//')"
+              [ -z "$spec" ] && continue
+              cmd="${spec%%:*}"; rest="${spec#*:}"
+              case "$cmd" in
+                tap)
+                  IFS=',' read -r tx ty tw <<< "$rest" || true
+                  echo "seq tap ${tx},${ty} tunggu ${tw:-2}"
+                  adb -s "${ANDROID_SERIAL}" shell input tap "$tx" "$ty" || true
+                  sleep "${tw:-2}" || true ;;
+                text)
+                  IFS=',' read -r b64 tw <<< "$rest" || true
+                  txt="$(printf '%s' "$b64" | base64 -d 2>/dev/null || true)"
+                  echo "seq text (${#txt} karakter) tunggu ${tw:-2}"
+                  esc="$(printf '%s' "$txt" | sed 's/%/%25/g; s/ /%s/g')"
+                  adb -s "${ANDROID_SERIAL}" shell input text "$esc" || true
+                  sleep "${tw:-2}" || true ;;
+                key)
+                  IFS=',' read -r kc tw <<< "$rest" || true
+                  echo "seq key ${kc} tunggu ${tw:-2}"
+                  adb -s "${ANDROID_SERIAL}" shell input keyevent "$kc" || true
+                  sleep "${tw:-2}" || true ;;
+                swipe)
+                  IFS=',' read -r x1 y1 x2 y2 dur tw <<< "$rest" || true
+                  echo "seq swipe ${x1},${y1} -> ${x2},${y2} tunggu ${tw:-2}"
+                  adb -s "${ANDROID_SERIAL}" shell input swipe "$x1" "$y1" "$x2" "$y2" "${dur:-300}" || true
+                  sleep "${tw:-2}" || true ;;
+                shot)
+                  echo "seq shot ${rest}"
+                  adb -s "${ANDROID_SERIAL}" shell screencap -p "/sdcard/shot-${rest}.png" || true
+                  adb -s "${ANDROID_SERIAL}" pull "/sdcard/shot-${rest}.png" "out/shot-${rest}.png" || true ;;
+                *) echo "seq tidak dikenal: ${cmd}" ;;
+              esac
+            done
+            IFS="$OLDIFS"
+          fi
+          adb -s "${ANDROID_SERIAL}" shell screencap -p /sdcard/shot4.png
+          adb -s "${ANDROID_SERIAL}" pull /sdcard/shot4.png out/shot4.png || true
           adb -s "${ANDROID_SERIAL}" shell dumpsys activity activities > out/dumpsys.txt || true
           # Tarik jejak ANR kalau ada (diagnosis hang/black screen di player).
           adb -s "${ANDROID_SERIAL}" pull /data/anr/traces.txt out/anr-traces.txt || true
