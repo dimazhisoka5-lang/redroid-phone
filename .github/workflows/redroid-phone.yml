@@ -438,6 +438,36 @@ jobs:
                   echo "seq swipe ${x1},${y1} -> ${x2},${y2} tunggu ${tw:-2}"
                   adb -s "${ANDROID_SERIAL}" shell input swipe "$x1" "$y1" "$x2" "$y2" "${dur:-300}" || true
                   sleep "${tw:-2}" || true ;;
+                taptext)
+                  IFS=',' read -r b64 tw <<< "$rest" || true
+                  want="$(printf '%s' "$b64" | base64 -d 2>/dev/null || true)"
+                  echo "seq taptext tunggu ${tw:-2}"
+                  adb -s "${ANDROID_SERIAL}" shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
+                  adb -s "${ANDROID_SERIAL}" pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1 || true
+                  coords="$(WANT="$want" python3 - <<'PYEOF'
+          import os, re, sys
+          import xml.etree.ElementTree as ET
+          want = os.environ.get("WANT", "")
+          try:
+              root = ET.parse("/tmp/ui.xml").getroot()
+          except Exception:
+              sys.exit(0)
+          for n in root.iter("node"):
+              if want.lower() in (n.get("text") or "").lower() or want.lower() in (n.get("content-desc") or "").lower():
+                  m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", n.get("bounds") or "")
+                  if m:
+                      x1, y1, x2, y2 = map(int, m.groups())
+                      print(f"{(x1+x2)//2} {(y1+y2)//2}")
+                      break
+          PYEOF
+          )"
+                  if [ -n "$coords" ]; then
+                    echo "seq taptext ketemu di ${coords}"
+                    adb -s "${ANDROID_SERIAL}" shell input tap $coords || true
+                  else
+                    echo "seq taptext tidak ketemu, lewati"
+                  fi
+                  sleep "${tw:-2}" || true ;;
                 shot)
                   echo "seq shot ${rest}"
                   adb -s "${ANDROID_SERIAL}" shell screencap -p "/sdcard/shot-${rest}.png" || true
