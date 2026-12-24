@@ -1,0 +1,96 @@
+name: Muse SVP Windows Test (temporary)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download and install Muse SVP 0.2.2
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          $url = 'https://muse.ai/files/1398894516643887/3732532526893908/q558lq9crpi1lfknoiiclam1/Muse-SVP-0.2.2-Setup.exe'
+          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\Muse-SVP-0.2.2-Setup.exe"
+          $md5 = (Get-FileHash "$env:RUNNER_TEMP\Muse-SVP-0.2.2-Setup.exe" -Algorithm MD5).Hash.ToLower()
+          "installer_md5=$md5" | Tee-Object artifacts\result.txt
+          if ($md5 -ne '66832c04f639ce6dac46b1d9661881f5') { throw "MD5 mismatch $md5" }
+          $p = Start-Process "$env:RUNNER_TEMP\Muse-SVP-0.2.2-Setup.exe" -ArgumentList '/S' -Wait -PassThru
+          "installer_exit=$($p.ExitCode)" | Tee-Object -Append artifacts\result.txt
+          $dir = 'C:\Program Files\Muse SVP'
+          if (-not (Test-Path "$dir\MuseSVP.exe")) { throw 'MuseSVP.exe not installed' }
+          Get-ChildItem -Recurse $dir | ForEach-Object { "$($_.FullName) $($_.Length)" } | Tee-Object artifacts\installed-files.txt
+          reg.exe query 'HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\MuseSVP' /reg:64 | Tee-Object artifacts\uninstall-registry.txt
+
+      - name: Pasang ffdshow and check registry script
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $exe = 'C:\Program Files\Muse SVP\MuseSVP.exe'
+          & $exe --pasang-ffdshow | Tee-Object artifacts\pasang-ffdshow.txt
+          & $exe --cek-avisynth | Tee-Object artifacts\cek-avisynth.txt
+          & $exe --cek-ffdshow | Tee-Object artifacts\cek-ffdshow.txt
+          foreach ($view in @('64','32')) {
+            "=== CLSID view $view ===" | Tee-Object -Append artifacts\registry.txt
+            reg.exe query 'HKCR\CLSID\{0B390488-D80F-4A68-8408-48DC199F0E97}\InprocServer32' "/reg:$view" | Tee-Object -Append artifacts\registry.txt
+            foreach ($base in @('ffdshow64_raw','ffdshow64','ffdshow_raw','ffdshow')) {
+              "=== HKCU GNU $base view $view ===" | Tee-Object -Append artifacts\registry.txt
+              reg.exe query "HKCU\Software\GNU\$base" /s "/reg:$view" | Tee-Object -Append artifacts\registry.txt
+            }
+          }
+          foreach ($f in @('C:\Windows\System32\avisynth.dll','C:\Windows\SysWOW64\avisynth.dll')) {
+            if (Test-Path $f) { "$f exists $((Get-Item $f).Length) bytes" | Tee-Object -Append artifacts\result.txt }
+            else { "$f MISSING" | Tee-Object -Append artifacts\result.txt }
+          }
+          $pasang = Get-Content artifacts\pasang-ffdshow.txt -Raw
+          $cek = Get-Content artifacts\cek-ffdshow.txt -Raw
+          if ($pasang -notmatch 'Hasil pasang: BERES') { throw 'pasang-ffdshow not BERES' }
+          if ($cek -notmatch 'MULTI_SZ=script Muse SVP') { throw 'script registry not found' }
+          'pasang_script=PASS' | Tee-Object -Append artifacts\result.txt
+
+      - name: Screenshot UI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $exe = 'C:\Program Files\Muse SVP\MuseSVP.exe'
+          $proc = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 6
+          $proc.Refresh()
+          "ui_pid=$($proc.Id) exited=$($proc.HasExited) title=$($proc.MainWindowTitle) ram_mb=$([math]::Round($proc.WorkingSet64/1MB,1))" | Tee-Object -Append artifacts\result.txt
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          "screen=$($bounds.Width)x$($bounds.Height)" | Tee-Object -Append artifacts\result.txt
+          $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+          $bmp.Save("$PWD\artifacts\muse-svp-ui.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          $g.Dispose(); $bmp.Dispose()
+          if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          'screenshot=PASS' | Tee-Object -Append artifacts\result.txt
+
+      - name: Uninstall check
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $un = 'C:\Program Files\Muse SVP\Uninstall.exe'
+          if (Test-Path $un) {
+            $p = Start-Process $un -ArgumentList '/S' -Wait -PassThru
+            "uninstall_exit=$($p.ExitCode)" | Tee-Object -Append artifacts\result.txt
+            Start-Sleep -Seconds 2
+          }
+          "install_dir_exists=$(Test-Path 'C:\Program Files\Muse SVP')" | Tee-Object -Append artifacts\result.txt
+          reg.exe query 'HKCR\CLSID\{0B390488-D80F-4A68-8408-48DC199F0E97}\InprocServer32' /reg:64 | Tee-Object artifacts\clsid-after-uninstall.txt
+          "clsid64_query_exit=$LASTEXITCODE" | Tee-Object -Append artifacts\result.txt
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: muse-svp-windows-test
+          path: artifacts/
+          if-no-files-found: warn
