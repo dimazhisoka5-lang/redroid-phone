@@ -24,15 +24,17 @@ jobs:
           $p = Start-Process "$env:RUNNER_TEMP\K-Lite_Codec_Pack_2020_Mega.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/CLOSEAPPLICATIONS' -PassThru
           if (-not $p.WaitForExit(240000)) { $p.Kill(); throw 'K-Lite install timeout 240s' }
           "klite_install_exit=$($p.ExitCode)" | Tee-Object -Append artifacts\result.txt
-          $mpc = Get-ChildItem 'C:\Program Files','C:\Program Files (x86)' -Recurse -Filter 'mpc-hc64.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $mpc) { throw 'mpc-hc64.exe not found after K-Lite' }
+          $mpcPath = 'C:\Program Files (x86)\K-Lite Codec Pack\MPC-HC64\mpc-hc64.exe'
+          if (-not (Test-Path $mpcPath)) { throw 'mpc-hc64.exe not found after K-Lite' }
+          $mpc = Get-Item $mpcPath
           "mpc_path=$($mpc.FullName)" | Tee-Object -Append artifacts\result.txt
           "mpc_version=$($mpc.VersionInfo.FileVersion)" | Tee-Object -Append artifacts\result.txt
           $mpc.FullName | Set-Content artifacts\mpc-path.txt
-          Get-ChildItem 'C:\Program Files','C:\Program Files (x86)' -Recurse -Include 'madVR*.ax','madVR*.dll','mpc-hc64.exe' -ErrorAction SilentlyContinue |
-            ForEach-Object { "$($_.FullName) $($_.Length) $($_.VersionInfo.FileVersion)" } | Tee-Object artifacts\klite-files.txt
-          reg.exe query 'HKCR\CLSID\{E1A8B82A-32CE-4B0D-BE0D-AA68C772188E}\InprocServer32' /reg:64 | Tee-Object artifacts\madvr-clsid.txt
+          @('C:\Program Files (x86)\K-Lite Codec Pack\Filters\madVR\madVR.ax','C:\Program Files (x86)\K-Lite Codec Pack\Filters\madVR\madVR64.ax',$mpcPath) |
+            ForEach-Object { if (Test-Path $_) { $f=Get-Item $_; "$($f.FullName) $($f.Length) $($f.VersionInfo.FileVersion)" } else { "MISSING $_" } } | Tee-Object artifacts\klite-files.txt
+          reg.exe query 'HKCR\CLSID\{E1A8B82A-32CE-4B0D-BE0D-AA68C772E423}\InprocServer32' /reg:64 | Tee-Object artifacts\madvr-clsid.txt
           "madvr_clsid_query_exit=$LASTEXITCODE" | Tee-Object -Append artifacts\result.txt
+          exit 0
 
       - name: Install Muse SVP 0.2.2 and pasang ffdshow
         shell: pwsh
@@ -210,6 +212,7 @@ jobs:
           "install_dir_exists=$(Test-Path 'C:\Program Files\Muse SVP')" | Tee-Object -Append artifacts\result.txt
           reg.exe query 'HKCR\CLSID\{0B390488-D80F-4A68-8408-48DC199F0E97}\InprocServer32' /reg:64 | Tee-Object artifacts\clsid-after-uninstall.txt
           "clsid64_query_exit=$LASTEXITCODE" | Tee-Object -Append artifacts\result.txt
+          exit 0
 
       - name: Upload artifacts
         if: always()
