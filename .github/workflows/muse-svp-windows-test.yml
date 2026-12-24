@@ -132,7 +132,7 @@ jobs:
             $ff = Get-Command ffmpeg -ErrorAction SilentlyContinue
           }
           "ffmpeg=$($ff.Source)" | Tee-Object -Append artifacts\result.txt
-          & $ff.Source -y -f lavfi -i 'testsrc2=size=1920x1080:rate=25:duration=25' -f lavfi -i 'sine=frequency=440:duration=25' -c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -c:a aac -shortest "$env:RUNNER_TEMP\synthetic-1080p25.mp4" 2> artifacts\ffmpeg-generate.txt
+          & $ff.Source -y -f lavfi -i 'testsrc2=size=1920x1080:rate=25:duration=60' -f lavfi -i 'sine=frequency=440:duration=60' -c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -c:a aac -shortest "$env:RUNNER_TEMP\synthetic-1080p25.mp4" 2> artifacts\ffmpeg-generate.txt
           "video_bytes=$((Get-Item "$env:RUNNER_TEMP\synthetic-1080p25.mp4").Length)" | Tee-Object -Append artifacts\result.txt
           $mpc = Get-Content artifacts\mpc-path.txt
           Remove-Item 'C:\Users\Public\Documents\MuseSVP-avisynth.log' -ErrorAction SilentlyContinue
@@ -154,7 +154,7 @@ jobs:
             $row = "sample=$i mpc_cpu_pct=$cpuPct total_cpu_pct=$([math]::Round($total,1)) mpc_ram_mb=$([math]::Round($p.WorkingSet64/1MB,1)) title=$($p.MainWindowTitle)"
             $row | Tee-Object -Append artifacts\playback-samples.txt
             $samples += $cpuPct
-            if ($i -eq 7) {
+            if ($i -eq 5) {
               Add-Type -AssemblyName System.Windows.Forms
               Add-Type -AssemblyName System.Drawing
               $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -168,7 +168,7 @@ jobs:
               Start-Sleep -Milliseconds 500
               $shell.SendKeys('^j')
             }
-            if ($i -eq 12) {
+            if ($i -eq 10) {
               Add-Type -AssemblyName System.Windows.Forms
               Add-Type -AssemblyName System.Drawing
               $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
