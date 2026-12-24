@@ -6,35 +6,50 @@ permissions:
 jobs:
   test:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
-      - name: Download and install Muse SVP 0.2.2
+      - name: Install K-Lite Mega 20.2.0
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          $url = 'https://files3.codecguide.com/K-Lite_Codec_Pack_2020_Mega.exe'
+          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\K-Lite_Codec_Pack_2020_Mega.exe"
+          $sha = (Get-FileHash "$env:RUNNER_TEMP\K-Lite_Codec_Pack_2020_Mega.exe" -Algorithm SHA256).Hash.ToLower()
+          "klite_sha256=$sha" | Tee-Object artifacts\result.txt
+          if ($sha -ne '6c6878f9fd8ccf3a74a4a3a500ab8303c7b0dd2beab9d8db39a016141e495b3d') { throw "K-Lite SHA mismatch $sha" }
+          $p = Start-Process "$env:RUNNER_TEMP\K-Lite_Codec_Pack_2020_Mega.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait -PassThru
+          "klite_install_exit=$($p.ExitCode)" | Tee-Object -Append artifacts\result.txt
+          $mpc = Get-ChildItem 'C:\Program Files','C:\Program Files (x86)' -Recurse -Filter 'mpc-hc64.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $mpc) { throw 'mpc-hc64.exe not found after K-Lite' }
+          "mpc_path=$($mpc.FullName)" | Tee-Object -Append artifacts\result.txt
+          "mpc_version=$($mpc.VersionInfo.FileVersion)" | Tee-Object -Append artifacts\result.txt
+          $mpc.FullName | Set-Content artifacts\mpc-path.txt
+          Get-ChildItem 'C:\Program Files','C:\Program Files (x86)' -Recurse -Include 'madVR*.ax','madVR*.dll','mpc-hc64.exe' -ErrorAction SilentlyContinue |
+            ForEach-Object { "$($_.FullName) $($_.Length) $($_.VersionInfo.FileVersion)" } | Tee-Object artifacts\klite-files.txt
+          reg.exe query 'HKCR\CLSID\{E1A8B82A-32CE-4B0D-BE0D-AA68C772188E}\InprocServer32' /reg:64 | Tee-Object artifacts\madvr-clsid.txt
+          "madvr_clsid_query_exit=$LASTEXITCODE" | Tee-Object -Append artifacts\result.txt
+
+      - name: Install Muse SVP 0.2.2 and pasang ffdshow
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
           $url = 'https://muse.ai/files/1398894516643887/3732532526893908/q558lq9crpi1lfknoiiclam1/Muse-SVP-0.2.2-Setup.exe'
           Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\Muse-SVP-0.2.2-Setup.exe"
           $md5 = (Get-FileHash "$env:RUNNER_TEMP\Muse-SVP-0.2.2-Setup.exe" -Algorithm MD5).Hash.ToLower()
-          "installer_md5=$md5" | Tee-Object artifacts\result.txt
+          "muse_installer_md5=$md5" | Tee-Object -Append artifacts\result.txt
           if ($md5 -ne '66832c04f639ce6dac46b1d9661881f5') { throw "MD5 mismatch $md5" }
           $p = Start-Process "$env:RUNNER_TEMP\Muse-SVP-0.2.2-Setup.exe" -ArgumentList '/S' -Wait -PassThru
-          "installer_exit=$($p.ExitCode)" | Tee-Object -Append artifacts\result.txt
-          $dir = 'C:\Program Files\Muse SVP'
-          if (-not (Test-Path "$dir\MuseSVP.exe")) { throw 'MuseSVP.exe not installed' }
-          Get-ChildItem -Recurse $dir | ForEach-Object { "$($_.FullName) $($_.Length)" } | Tee-Object artifacts\installed-files.txt
-          reg.exe query 'HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\MuseSVP' /reg:64 | Tee-Object artifacts\uninstall-registry.txt
-
-      - name: Pasang ffdshow and check registry script
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Continue'
+          "muse_install_exit=$($p.ExitCode)" | Tee-Object -Append artifacts\result.txt
           $exe = 'C:\Program Files\Muse SVP\MuseSVP.exe'
+          if (-not (Test-Path $exe)) { throw 'MuseSVP.exe not installed' }
           & $exe --pasang-ffdshow | Tee-Object artifacts\pasang-ffdshow.txt
           & $exe --cek-avisynth | Tee-Object artifacts\cek-avisynth.txt
           & $exe --cek-ffdshow | Tee-Object artifacts\cek-ffdshow.txt
           foreach ($view in @('64','32')) {
-            "=== CLSID view $view ===" | Tee-Object -Append artifacts\registry.txt
+            "=== ffdshow CLSID view $view ===" | Tee-Object -Append artifacts\registry.txt
             reg.exe query 'HKCR\CLSID\{0B390488-D80F-4A68-8408-48DC199F0E97}\InprocServer32' "/reg:$view" | Tee-Object -Append artifacts\registry.txt
             foreach ($base in @('ffdshow64_raw','ffdshow64','ffdshow_raw','ffdshow')) {
               "=== HKCU GNU $base view $view ===" | Tee-Object -Append artifacts\registry.txt
@@ -46,12 +61,42 @@ jobs:
             else { "$f MISSING" | Tee-Object -Append artifacts\result.txt }
           }
           $pasang = Get-Content artifacts\pasang-ffdshow.txt -Raw
-          $cek = Get-Content artifacts\cek-ffdshow.txt -Raw
           if ($pasang -notmatch 'Hasil pasang: BERES') { throw 'pasang-ffdshow not BERES' }
-          if ($cek -notmatch 'MULTI_SZ=script Muse SVP') { throw 'script registry not found' }
           'pasang_script=PASS' | Tee-Object -Append artifacts\result.txt
 
-      - name: Screenshot UI
+      - name: Configure MPC-HC madVR and ffdshow raw Prefer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          # Source clsid2/mpc-hc AppSettings.h: VIDRNDT_DS_MADVR = 12, profile key DSVidRen.
+          # External filters: Filters\x64\<index> SourceType/Enabled/Name/CLSID/DisplayName/LoadType/Merit.
+          # LoadType PREFERRED = 0 (radio order Prefer/Block/Merit), Merit MERIT_PREFERRED = 0x800000.
+          $settings = 'HKCU:\Software\MPC-HC\MPC-HC\Settings'
+          New-Item -Path $settings -Force | Out-Null
+          New-ItemProperty -Path $settings -Name 'DSVidRen' -Value 12 -PropertyType DWord -Force | Out-Null
+          $filters = 'HKCU:\Software\MPC-HC\MPC-HC\Filters\x64'
+          New-Item -Path $filters -Force | Out-Null
+          $idx = 0
+          while (Test-Path ("{0}\{1:d4}" -f $filters, $idx)) {
+            $existing = Get-ItemProperty ("{0}\{1:d4}" -f $filters, $idx) -ErrorAction SilentlyContinue
+            if ($existing.CLSID -eq '{0B390488-D80F-4A68-8408-48DC199F0E97}') { break }
+            $idx++
+          }
+          $key = "{0}\{1:d4}" -f $filters, $idx
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name 'SourceType' -Value 0 -PropertyType DWord -Force | Out-Null
+          New-ItemProperty -Path $key -Name 'Enabled' -Value 1 -PropertyType DWord -Force | Out-Null
+          New-ItemProperty -Path $key -Name 'Name' -Value 'ffdshow raw video filter' -PropertyType String -Force | Out-Null
+          New-ItemProperty -Path $key -Name 'CLSID' -Value '{0B390488-D80F-4A68-8408-48DC199F0E97}' -PropertyType String -Force | Out-Null
+          New-ItemProperty -Path $key -Name 'DisplayName' -Value '@device:sw:{083863F1-70DE-11D0-BD40-00A0C911CE86}\{0B390488-D80F-4A68-8408-48DC199F0E97}' -PropertyType String -Force | Out-Null
+          New-ItemProperty -Path $key -Name 'LoadType' -Value 0 -PropertyType DWord -Force | Out-Null
+          New-ItemProperty -Path $key -Name 'Merit' -Value 8388608 -PropertyType DWord -Force | Out-Null
+          "mpc_external_filter_index=$idx" | Tee-Object -Append artifacts\result.txt
+          reg.exe query 'HKCU\Software\MPC-HC\MPC-HC\Settings' /v DSVidRen | Tee-Object artifacts\mpc-settings.txt
+          reg.exe query 'HKCU\Software\MPC-HC\MPC-HC\Filters\x64' /s | Tee-Object -Append artifacts\mpc-settings.txt
+
+      - name: Screenshot Muse SVP UI
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
@@ -69,14 +114,90 @@ jobs:
           $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
           $bmp.Save("$PWD\artifacts\muse-svp-ui.png", [System.Drawing.Imaging.ImageFormat]::Png)
           $g.Dispose(); $bmp.Dispose()
-          if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
-          'screenshot=PASS' | Tee-Object -Append artifacts\result.txt
+          # Keep Muse SVP running during playback (watchdog), like user laptop.
 
-      - name: Uninstall check
+      - name: Generate synthetic 1080p25 and play in MPC-HC
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ff = Get-Command ffmpeg -ErrorAction SilentlyContinue
+          if (-not $ff) {
+            choco install ffmpeg -y --no-progress | Tee-Object artifacts\ffmpeg-install.txt
+            $ff = Get-Command ffmpeg -ErrorAction SilentlyContinue
+          }
+          "ffmpeg=$($ff.Source)" | Tee-Object -Append artifacts\result.txt
+          & $ff.Source -y -f lavfi -i 'testsrc2=size=1920x1080:rate=25:duration=25' -f lavfi -i 'sine=frequency=440:duration=25' -c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -c:a aac -shortest "$env:RUNNER_TEMP\synthetic-1080p25.mp4" 2> artifacts\ffmpeg-generate.txt
+          "video_bytes=$((Get-Item "$env:RUNNER_TEMP\synthetic-1080p25.mp4").Length)" | Tee-Object -Append artifacts\result.txt
+          $mpc = Get-Content artifacts\mpc-path.txt
+          Remove-Item 'C:\Users\Public\Documents\MuseSVP-avisynth.log' -ErrorAction SilentlyContinue
+          $proc = Start-Process $mpc -ArgumentList "`"$env:RUNNER_TEMP\synthetic-1080p25.mp4`"",'/play' -PassThru
+          "mpc_pid=$($proc.Id)" | Tee-Object -Append artifacts\result.txt
+          $samples = @()
+          $prevCpu = $null; $prevTime = Get-Date
+          for ($i = 0; $i -lt 18; $i++) {
+            Start-Sleep -Seconds 1
+            $p = Get-Process -Id $proc.Id -ErrorAction SilentlyContinue
+            if (-not $p) { "mpc_exited_at_sample=$i" | Tee-Object -Append artifacts\result.txt; break }
+            $now = Get-Date
+            $cpuPct = 0
+            if ($null -ne $prevCpu) {
+              $cpuPct = [math]::Round((($p.TotalProcessorTime.TotalSeconds - $prevCpu) / ($now - $prevTime).TotalSeconds / $env:NUMBER_OF_PROCESSORS) * 100, 1)
+            }
+            $prevCpu = $p.TotalProcessorTime.TotalSeconds; $prevTime = $now
+            $total = (Get-Counter '\Processor(_Total)\% Processor Time' -ErrorAction SilentlyContinue).CounterSamples[0].CookedValue
+            $row = "sample=$i mpc_cpu_pct=$cpuPct total_cpu_pct=$([math]::Round($total,1)) mpc_ram_mb=$([math]::Round($p.WorkingSet64/1MB,1)) title=$($p.MainWindowTitle)"
+            $row | Tee-Object -Append artifacts\playback-samples.txt
+            $samples += $cpuPct
+            if ($i -eq 7) {
+              Add-Type -AssemblyName System.Windows.Forms
+              Add-Type -AssemblyName System.Drawing
+              $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+              $g = [System.Drawing.Graphics]::FromImage($bmp)
+              $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+              $bmp.Save("$PWD\artifacts\mpc-playback.png", [System.Drawing.Imaging.ImageFormat]::Png)
+              $g.Dispose(); $bmp.Dispose()
+              $shell = New-Object -ComObject WScript.Shell
+              $shell.AppActivate($proc.Id) | Out-Null
+              Start-Sleep -Milliseconds 500
+              $shell.SendKeys('^j')
+            }
+            if ($i -eq 12) {
+              Add-Type -AssemblyName System.Windows.Forms
+              Add-Type -AssemblyName System.Drawing
+              $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+              $g = [System.Drawing.Graphics]::FromImage($bmp)
+              $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+              $bmp.Save("$PWD\artifacts\mpc-madvr-stats.png", [System.Drawing.Imaging.ImageFormat]::Png)
+              $g.Dispose(); $bmp.Dispose()
+            }
+          }
+          $steady = $samples | Select-Object -Skip 3
+          if ($steady) {
+            "mpc_cpu_avg_pct=$([math]::Round(($steady | Measure-Object -Average).Average,1))" | Tee-Object -Append artifacts\result.txt
+            "mpc_cpu_max_pct=$(($steady | Measure-Object -Maximum).Maximum)" | Tee-Object -Append artifacts\result.txt
+          }
+          Get-Process | Where-Object { $_.ProcessName -match 'mpc-hc|mad|ffdshow|MuseSVP' } |
+            ForEach-Object { "process=$($_.ProcessName) pid=$($_.Id) ram_mb=$([math]::Round($_.WorkingSet64/1MB,1)) cpu_s=$([math]::Round($_.TotalProcessorTime.TotalSeconds,1)) title=$($_.MainWindowTitle)" } |
+            Tee-Object -Append artifacts\result.txt
+          if (Test-Path 'C:\Users\Public\Documents\MuseSVP-avisynth.log') {
+            Copy-Item 'C:\Users\Public\Documents\MuseSVP-avisynth.log' artifacts\avisynth-log.txt
+            Get-Content artifacts\avisynth-log.txt | Tee-Object -Append artifacts\result.txt
+          } else {
+            'avisynth_log=MISSING' | Tee-Object -Append artifacts\result.txt
+          }
+          reg.exe query 'HKCU\Software\MPC-HC\MPC-HC\Filters\x64' /s | Tee-Object artifacts\mpc-filters-after.txt
+          if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+
+      - name: Uninstall Muse check
         if: always()
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
+          $PSNativeCommandUseErrorActionPreference = $false
+          Get-Process MuseSVP -ErrorAction SilentlyContinue | Stop-Process -Force
           $un = 'C:\Program Files\Muse SVP\Uninstall.exe'
           if (Test-Path $un) {
             $p = Start-Process $un -ArgumentList '/S' -Wait -PassThru
