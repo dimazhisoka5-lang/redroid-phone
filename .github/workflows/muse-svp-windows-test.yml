@@ -15,11 +15,14 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
           $url = 'https://files3.codecguide.com/K-Lite_Codec_Pack_2020_Mega.exe'
-          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\K-Lite_Codec_Pack_2020_Mega.exe"
+          "klite_download_start=$(Get-Date -Format o)" | Tee-Object -Append artifacts\result.txt
+          curl.exe -L --fail --connect-timeout 20 --max-time 240 -o "$env:RUNNER_TEMP\K-Lite_Codec_Pack_2020_Mega.exe" $url
+          "klite_download_done=$(Get-Date -Format o) bytes=$((Get-Item "$env:RUNNER_TEMP\K-Lite_Codec_Pack_2020_Mega.exe").Length)" | Tee-Object -Append artifacts\result.txt
           $sha = (Get-FileHash "$env:RUNNER_TEMP\K-Lite_Codec_Pack_2020_Mega.exe" -Algorithm SHA256).Hash.ToLower()
           "klite_sha256=$sha" | Tee-Object artifacts\result.txt
           if ($sha -ne '6c6878f9fd8ccf3a74a4a3a500ab8303c7b0dd2beab9d8db39a016141e495b3d') { throw "K-Lite SHA mismatch $sha" }
-          $p = Start-Process "$env:RUNNER_TEMP\K-Lite_Codec_Pack_2020_Mega.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait -PassThru
+          $p = Start-Process "$env:RUNNER_TEMP\K-Lite_Codec_Pack_2020_Mega.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/CLOSEAPPLICATIONS' -PassThru
+          if (-not $p.WaitForExit(240000)) { $p.Kill(); throw 'K-Lite install timeout 240s' }
           "klite_install_exit=$($p.ExitCode)" | Tee-Object -Append artifacts\result.txt
           $mpc = Get-ChildItem 'C:\Program Files','C:\Program Files (x86)' -Recurse -Filter 'mpc-hc64.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $mpc) { throw 'mpc-hc64.exe not found after K-Lite' }
@@ -37,7 +40,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $false
           $url = 'https://muse.ai/files/1398894516643887/3732532526893908/q558lq9crpi1lfknoiiclam1/Muse-SVP-0.2.2-Setup.exe'
-          Invoke-WebRequest -Uri $url -OutFile "$env:RUNNER_TEMP\Muse-SVP-0.2.2-Setup.exe"
+          curl.exe -L --fail --connect-timeout 20 --max-time 180 -o "$env:RUNNER_TEMP\Muse-SVP-0.2.2-Setup.exe" $url
           $md5 = (Get-FileHash "$env:RUNNER_TEMP\Muse-SVP-0.2.2-Setup.exe" -Algorithm MD5).Hash.ToLower()
           "muse_installer_md5=$md5" | Tee-Object -Append artifacts\result.txt
           if ($md5 -ne '66832c04f639ce6dac46b1d9661881f5') { throw "MD5 mismatch $md5" }
